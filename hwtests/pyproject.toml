@@ -10,11 +10,11 @@ license = "MIT OR Apache-2.0"
 
 [dependency-groups]
 dev = [
-    # From one commit of the pytest-hwi repository, which isn't released yet;
-    # firmware/Cargo.toml pins its boardspec crates to the same commit. The
-    # xdist extra runs the two rigs in parallel (`uv run pytest -n 2`).
-    "pytest-hwi[xdist] @ git+https://github.com/DanSimon/pytest-hwi@cb671d76caa1a1adbc1b1e2746863cfadd1d45db#subdirectory=pytest-hwi",
-    "edeploy @ git+https://github.com/DanSimon/pytest-hwi@cb671d76caa1a1adbc1b1e2746863cfadd1d45db#subdirectory=edeploy",
+    # From the embedded-tools v0.1.0 release; firmware/Cargo.toml pins its
+    # boardspec crates to the same tag. The xdist extra runs the two rigs in
+    # parallel (`uv run pytest -n 2`).
+    "pytest-hwi[xdist] @ git+https://github.com/DanSimon/embedded-tools@v0.1.0#subdirectory=pytest-hwi",
+    "edeploy @ git+https://github.com/DanSimon/embedded-tools@v0.1.0#subdirectory=edeploy",
     "mypy>=2.4.0",
     "pytest>=8.0",
     "ruff>=0.14",
@@ -22,11 +22,11 @@ dev = [
 
 [tool.uv]
 package = false
-# pytest-hwi and edeploy name their sibling packages at a release tag that
-# doesn't exist yet: take them from the same commit.
+# pytest-hwi and edeploy name their sibling packages at the same tag; pin them
+# here too, so a bump changes all four together.
 override-dependencies = [
-    "probectl @ git+https://github.com/DanSimon/pytest-hwi@cb671d76caa1a1adbc1b1e2746863cfadd1d45db#subdirectory=probectl",
-    "boardspec @ git+https://github.com/DanSimon/pytest-hwi@cb671d76caa1a1adbc1b1e2746863cfadd1d45db#subdirectory=boardspec-py",
+    "probectl @ git+https://github.com/DanSimon/embedded-tools@v0.1.0#subdirectory=probectl",
+    "boardspec @ git+https://github.com/DanSimon/embedded-tools@v0.1.0#subdirectory=boardspec-py",
 ]
 
 [tool.pytest.ini_options]

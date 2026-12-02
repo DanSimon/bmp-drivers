@@ -6,8 +6,9 @@
 > **This suite erases and reflashes every bench board whose board spec has a BMP group**, product boards included.
 > Whatever was on them is lost until it's deployed again.
 >
-> **It can't be run outside the project yet.** It needs pytest-hwi, probectl, edeploy and boardspec, which aren't
-> published. The crate builds and tests without them; nothing here is part of its build, package or CI.
+> **It needs the bench hardware, not just this repository.** It takes pytest-hwi, probectl, edeploy and boardspec from
+> the [embedded-tools](https://github.com/DanSimon/embedded-tools) v0.1.0 release, so anyone with the boards can run
+> it. The crate builds and tests without them; nothing here is part of its build, package or CI.
 
 A [pytest-hwi](https://github.com/DanSimon/embedded-tools/tree/v0.1.0/pytest-hwi) suite that runs the drivers on real
 sensors. Each test leases a bench board by the facts in its board spec, builds an on-target test firmware (`firmware/`)

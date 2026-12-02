@@ -1,0 +1,44 @@
+# example_trio: a made-up nRF52840 board with a BMP180, BMP280 and BMP390, each on its own I2C bus, for building and linting the test firmware without a bench. No rig leases a board by it.
+board:
+  product: example_trio
+  description: Example nRF52840 board with three BMP sensors (made-up wiring)
+chip:
+  mfg: nordic
+  series: nrf52
+  model: nrf52840
+rust:
+  target: thumbv7em-none-eabi
+  features: nrf52840
+probe:
+  chip: nRF52840_xxAA
+memory:
+  flash_origin: 0x00000000
+  flash_length: 1024K
+  ram_origin: 0x20000000
+  ram_length: 256K
+power:
+  reg0_voltage: 3V3
+vcc_switch:
+  pin: P0_13
+  active: high
+bmp180:
+  interface: I2C
+  instance: TWISPI1
+  irq: TWISPI1
+  sda_pin: P0_04
+  scl_pin: P0_05
+  addr: 0x77
+bmp280:
+  interface: I2C
+  instance: TWISPI1
+  irq: TWISPI1
+  sda_pin: P0_06
+  scl_pin: P0_08
+  addr: 0x76
+bmp390:
+  interface: I2C
+  instance: TWISPI1
+  irq: TWISPI1
+  sda_pin: P1_01
+  scl_pin: P1_02
+  addr: 0x77

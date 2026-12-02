@@ -1,0 +1,25 @@
+# example_bmp581: a made-up nRF54L15 board with a BMP581 on I2C, for building and linting the test firmware without a bench. No rig leases a board by it.
+board:
+  product: example_bmp581
+  description: Example nRF54L15 board with a BMP581 (made-up wiring)
+chip:
+  mfg: nordic
+  series: nrf54
+  model: nrf54l15
+rust:
+  target: thumbv8m.main-none-eabihf
+  features: nrf54l15
+probe:
+  chip: nRF54L15
+memory:
+  flash_origin: 0x00000000
+  flash_length: 1364K
+  ram_origin: 0x20000000
+  ram_length: 256K
+bmp581:
+  interface: I2C
+  instance: SERIAL22
+  irq: SERIAL22
+  sda_pin: P1_11
+  scl_pin: P1_12
+  addr: 0x46

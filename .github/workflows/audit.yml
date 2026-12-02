@@ -1,0 +1,42 @@
+# Dependency audit: `cargo deny check` against deny.toml (security advisories, licenses, sources).
+# A workflow of its own so the weekly run, which catches advisories published since the last
+# change, doesn't run the whole CI. Cargo.lock isn't tracked, so each run resolves the newest
+# compatible versions, as a user of the crate would get.
+# Actions are pinned by commit SHA, with the release (or branch) it was taken from in a comment.
+name: Audit
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+# Read-only token; no job uses a secret.
+permissions:
+  contents: read
+
+# A newer push to the same branch or PR cancels the run it supersedes.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cargo-deny:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
+
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
+        with:
+          tool: cargo-deny@0.22
+
+      - name: cargo deny check
+        run: cargo deny check

@@ -1,0 +1,29 @@
+# cargo-deny policy for the crate's dependency tree, every feature included: no known security
+# advisories, permissive licenses only, crates.io only. The audit workflow runs `cargo deny check`.
+
+[graph]
+# Every feature, so no optional dependency (embedded-hal-async, defmt) is missed.
+all-features = true
+
+[advisories]
+# Vulnerabilities, unsound crates and yanked versions fail the check. Unmaintained crates do
+# too, but only when this crate depends on them directly.
+unmaintained = "workspace"
+yanked = "deny"
+
+[licenses]
+# What the tree uses today. Copyleft licenses (GPL, LGPL, MPL, ...) are deliberately absent.
+allow = [
+    "Apache-2.0",
+    "MIT",
+    "Unicode-3.0",
+]
+confidence-threshold = 0.9
+
+[bans]
+# Every dependency needs a version requirement, not `*`.
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

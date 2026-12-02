@@ -1,0 +1,5 @@
+# The toolchain the bench firmware is built with, and every chip's target.
+[toolchain]
+channel = "1.94.0"
+components = ["rustfmt", "clippy"]
+targets = ["thumbv7em-none-eabi", "thumbv8m.main-none-eabihf"]

@@ -1,0 +1,51 @@
+# The on-target test firmware: an embedded-test binary whose cases drive
+# bmp-drivers (this checkout) against the board's real sensors, blocking and
+# async. Its own workspace, outside the crate's build.
+[workspace]
+
+[package]
+name = "bmp-hwtest"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[[bin]]
+name = "bmp-hwtest"
+test = false
+bench = false
+
+# Exactly one chip, as the spec's `rust.features` names it. On the nRF54L15
+# the NFC pads (P1_02, P1_03) are GPIOs, so a sensor bus can use them.
+[features]
+nrf52833 = ["embassy-nrf/nrf52833", "embassy-nrf/time-driver-rtc1"]
+nrf52840 = ["embassy-nrf/nrf52840", "embassy-nrf/time-driver-rtc1"]
+nrf54l15 = ["embassy-nrf/nrf54l15-app-s", "embassy-nrf/time-driver-grtc", "embassy-nrf/nfc-pins-as-gpio"]
+
+[dependencies]
+bmp-drivers = { path = "../..", features = ["defmt"] }
+cortex-m = { version = "0.7.6", features = ["inline-asm", "critical-section-single-core"] }
+cortex-m-rt = "0.7"
+defmt = "1.0.1"
+defmt-rtt = "1.0.0"
+embassy-executor = { version = "0.10.0", features = ["platform-cortex-m", "executor-thread", "defmt"] }
+embassy-nrf = { version = "0.11.0", features = ["time", "defmt", "gpiote"] }
+embassy-time = { version = "0.5.1", features = ["defmt"] }
+embedded-test = { version = "0.7.3", features = ["defmt", "embassy-010"] }
+# The board's facts as tokens in src/board.rs. Pinned with boardspec below.
+boardspec-macros = { git = "https://github.com/DanSimon/pytest-hwi", rev = "cb671d76caa1a1adbc1b1e2746863cfadd1d45db" }
+
+[build-dependencies]
+# The same commit as boardspec-macros above and the suite's pytest-hwi
+# (../pyproject.toml): bump them together.
+boardspec = { git = "https://github.com/DanSimon/pytest-hwi", rev = "cb671d76caa1a1adbc1b1e2746863cfadd1d45db", default-features = false }
+
+[profile.dev]
+opt-level = "s"
+debug = 2
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+debug = 2

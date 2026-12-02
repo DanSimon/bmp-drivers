@@ -1,0 +1,132 @@
+# Local checks. On commit (`pre-commit install`): formatting and the generated
+# code check, and for a commit that touches `hwtests/`, its firmware's
+# formatting and ruff and mypy through its uv project (commit stage only, so the
+# manual run never syncs that project). At the manual stage, the hooks that
+# compile: lints, rustdoc, the builds and tests in every feature set, the
+# examples and the bare-metal cross build. `pre-commit run --all-files
+# --hook-stage manual` runs what CI's `check` and `embedded` jobs run, minus the
+# publish dry run. Warnings are errors, as in CI, in a target dir of its own so
+# the changed flags don't invalidate the everyday build cache.
+fail_fast: true
+repos:
+  - repo: local
+    hooks:
+      - id: cargo-fmt
+        name: cargo fmt --check
+        entry: cargo fmt --all -- --check
+        language: system
+        pass_filenames: false
+        always_run: true
+      - id: unasync
+        name: tools/unasync.py --check
+        entry: python3 tools/unasync.py --check
+        language: system
+        pass_filenames: false
+        always_run: true
+      - id: cargo-fmt-hwtests
+        name: cargo fmt --check (hwtests firmware)
+        # From the crate's folder, so rustup takes its rust-toolchain.toml.
+        entry: sh -c 'cd hwtests/firmware && cargo fmt -- --check'
+        language: system
+        files: ^hwtests/firmware/
+        types: [rust]
+        pass_filenames: false
+      - id: ruff-check-hwtests
+        name: ruff check (hwtests)
+        entry: uv run --project hwtests --locked ruff check
+        language: system
+        files: ^hwtests/
+        types: [python]
+        stages: [pre-commit]
+      - id: ruff-format-hwtests
+        name: ruff format --check (hwtests)
+        entry: uv run --project hwtests --locked ruff format --check
+        language: system
+        files: ^hwtests/
+        types: [python]
+        stages: [pre-commit]
+      - id: mypy-hwtests
+        name: mypy (hwtests)
+        entry: uv run --directory hwtests --locked mypy
+        language: system
+        files: ^hwtests/
+        types: [python]
+        pass_filenames: false
+        stages: [pre-commit]
+      - id: clippy
+        name: cargo clippy
+        entry: env RUSTFLAGS="-D warnings" CARGO_TARGET_DIR=target/pre-commit cargo clippy --all-targets --all-features -- -D warnings
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [manual]
+      - id: doc-all
+        name: cargo doc (all features)
+        entry: env RUSTFLAGS="-D warnings" CARGO_TARGET_DIR=target/pre-commit RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --all-features --quiet
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [manual]
+      - id: doc-bare
+        name: cargo doc (no default features)
+        entry: env RUSTFLAGS="-D warnings" CARGO_TARGET_DIR=target/pre-commit RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --no-default-features --quiet
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [manual]
+      - id: build-default
+        name: cargo build (default)
+        entry: env RUSTFLAGS="-D warnings" CARGO_TARGET_DIR=target/pre-commit cargo build --quiet
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [manual]
+      - id: build-bare
+        name: cargo build (bare)
+        entry: env RUSTFLAGS="-D warnings" CARGO_TARGET_DIR=target/pre-commit cargo build --no-default-features --quiet
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [manual]
+      - id: build-all
+        name: cargo build (all)
+        entry: env RUSTFLAGS="-D warnings" CARGO_TARGET_DIR=target/pre-commit cargo build --all-features --quiet
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [manual]
+      - id: test-default
+        name: cargo test (default)
+        entry: env RUSTFLAGS="-D warnings" CARGO_TARGET_DIR=target/pre-commit cargo test --quiet
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [manual]
+      - id: test-all
+        name: cargo test (all)
+        entry: env RUSTFLAGS="-D warnings" CARGO_TARGET_DIR=target/pre-commit cargo test --all-features --quiet
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [manual]
+      - id: test-bare
+        name: cargo test (bare)
+        entry: env RUSTFLAGS="-D warnings" CARGO_TARGET_DIR=target/pre-commit cargo test --no-default-features --quiet
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [manual]
+      - id: examples
+        name: cargo run --example (all)
+        entry: env RUSTFLAGS="-D warnings" CARGO_TARGET_DIR=target/pre-commit sh -c 'for f in examples/*.rs; do cargo run --quiet --example "$(basename "$f" .rs)" >/dev/null || exit 1; done'
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [manual]
+      - id: cross-build
+        name: cargo build --target thumbv7em-none-eabihf (if installed)
+        entry: env RUSTFLAGS="-D warnings" CARGO_TARGET_DIR=target/pre-commit sh -c 'T=thumbv7em-none-eabihf; if rustup target list --installed 2>/dev/null | grep -qx "$T"; then for f in "" --no-default-features --all-features; do cargo build --target "$T" $f --quiet || exit 1; done; else echo "skipping the $T cross build (rustup target add $T)"; fi'
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [manual]

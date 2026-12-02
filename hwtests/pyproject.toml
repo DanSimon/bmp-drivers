@@ -1,0 +1,54 @@
+# The hardware tests' own uv project: the pytest-hwi runner (with probectl, the
+# bench inventory the needs rigs lease boards from), edeploy and boardspec for
+# building the test firmware for a leased board's spec, and the suite's pytest,
+# ruff and mypy settings. Run from this directory; see README.md.
+[project]
+name = "bmp-drivers-hwtests"
+version = "0.1.0"
+requires-python = ">=3.14"
+license = "MIT OR Apache-2.0"
+
+[dependency-groups]
+dev = [
+    # From one commit of the pytest-hwi repository, which isn't released yet;
+    # firmware/Cargo.toml pins its boardspec crates to the same commit. The
+    # xdist extra runs the two rigs in parallel (`uv run pytest -n 2`).
+    "pytest-hwi[xdist] @ git+https://github.com/DanSimon/pytest-hwi@cb671d76caa1a1adbc1b1e2746863cfadd1d45db#subdirectory=pytest-hwi",
+    "edeploy @ git+https://github.com/DanSimon/pytest-hwi@cb671d76caa1a1adbc1b1e2746863cfadd1d45db#subdirectory=edeploy",
+    "mypy>=2.4.0",
+    "pytest>=8.0",
+    "ruff>=0.14",
+]
+
+[tool.uv]
+package = false
+# pytest-hwi and edeploy name their sibling packages at a release tag that
+# doesn't exist yet: take them from the same commit.
+override-dependencies = [
+    "probectl @ git+https://github.com/DanSimon/pytest-hwi@cb671d76caa1a1adbc1b1e2746863cfadd1d45db#subdirectory=probectl",
+    "boardspec @ git+https://github.com/DanSimon/pytest-hwi@cb671d76caa1a1adbc1b1e2746863cfadd1d45db#subdirectory=boardspec-py",
+]
+
+[tool.pytest.ini_options]
+# Plain `uv run pytest` is a complete pytest-hwi run of this directory.
+testpaths = ["."]
+hwi_paths = ["."]
+norecursedirs = ["firmware", "specs"]
+markers = [
+    "smoke: each sensor is found and reads plausible values",
+    "full: the comprehensive cases, across the I2C API",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py314"
+exclude = ["firmware"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.mypy]
+python_version = "3.14"
+files = ["."]
+exclude = ["^firmware/"]
+strict = true

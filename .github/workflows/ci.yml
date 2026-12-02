@@ -1,0 +1,145 @@
+# CI: formatting, generated code, lints, docs, builds across feature combos and targets, tests,
+# the minimum supported Rust version and a publish dry run. `pre-commit run --all-files
+# --hook-stage manual` runs the same checks locally except the MSRV job and the dry run
+# (CONTRIBUTING.md).
+# Actions are pinned by commit SHA, with the release (or branch) it was taken from in a comment.
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+
+# Read-only token; no job uses a secret, so pull requests from forks run in full.
+permissions:
+  contents: read
+
+# A newer push to the same branch or PR cancels the run it supersedes.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: "-D warnings"
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Format
+        run: cargo fmt --all -- --check
+
+      - name: Generated blocking I/O is up to date
+        run: python3 tools/unasync.py --check
+
+      - name: Clippy
+        run: cargo clippy --all-targets --all-features -- -D warnings
+
+      # Warnings include `missing_docs` (crate-level `#![warn]`) and broken
+      # intra-doc links, so both feature extremes are documented: a link to an
+      # `async`-only item must still resolve without the feature.
+      - name: Docs (all features, warnings = errors)
+        run: cargo doc --no-deps --all-features
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+
+      - name: Docs (no default features, warnings = errors)
+        run: cargo doc --no-deps --no-default-features
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+
+      - name: Build (default features)
+        run: cargo build
+
+      - name: Build (no default features)
+        run: cargo build --no-default-features
+
+      - name: Build (all features)
+        run: cargo build --all-features
+
+      - name: Test (default features)
+        run: cargo test
+
+      - name: Test (all features)
+        run: cargo test --all-features
+
+      - name: Test (no default features)
+        run: cargo test --no-default-features
+
+      # `cargo test` builds the examples; this runs them against their
+      # simulated chips, so one that errors at run time fails CI too.
+      - name: Run examples
+        run: |
+          for f in examples/*.rs; do
+            cargo run --example "$(basename "$f" .rs)"
+          done
+
+      # Packages the crate as crates.io would get it and builds it from the
+      # package, so a source file the `include` list leaves out fails here.
+      - name: Publish dry run
+        run: cargo publish --dry-run
+
+  embedded:
+    # Cross-compile for a bare-metal Cortex-M4F target to prove the crate stays no_std.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: stable
+          targets: thumbv7em-none-eabihf
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Build (default features)
+        run: cargo build --target thumbv7em-none-eabihf
+
+      - name: Build (no default features)
+        run: cargo build --target thumbv7em-none-eabihf --no-default-features
+
+      - name: Build (all features, incl. defmt)
+        run: cargo build --target thumbv7em-none-eabihf --all-features
+
+  msrv:
+    # Keep in step with `rust-version` in Cargo.toml.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@df2a88e9fe4098bad09cb42c3dec7187f15861fc # master
+        with:
+          toolchain: "1.88"
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Build (all features)
+        run: cargo build --all-features
+
+      - name: Build (no default features)
+        run: cargo build --no-default-features
+
+      - name: Test (default features)
+        run: cargo test
+
+      - name: Test (all features)
+        run: cargo test --all-features
+
+      - name: Test (no default features)
+        run: cargo test --no-default-features

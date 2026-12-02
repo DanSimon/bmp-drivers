@@ -1,0 +1,5 @@
+# Build output; the firmware keeps its lock file (the root .gitignore drops lock files).
+firmware/target/
+!firmware/Cargo.lock
+.venv/
+__pycache__/

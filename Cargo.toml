@@ -1,0 +1,38 @@
+[package]
+name         = "bmp-drivers"
+edition      = "2024"
+version      = "0.1.0"
+rust-version = "1.88"
+authors      = ["Dan Simon <287961+DanSimon@users.noreply.github.com>"]
+description  = "no_std embedded-hal drivers for Bosch BMP180/BMP280/BMP388/BMP390/BMP581/BMP585 barometric pressure and temperature sensors"
+license      = "MIT OR Apache-2.0"
+repository   = "https://github.com/DanSimon/bmp-drivers"
+readme       = "README.md"
+keywords     = ["embedded", "no_std", "i2c", "sensor", "barometer"]
+categories   = ["embedded", "no-std", "hardware-support"]
+# Ship the crate sources, the examples the README points at and the user-facing
+# docs; repo tooling and contributor notes stay out of the published package.
+include      = ["/src/**/*.rs", "/examples/**/*.rs", "/README.md", "/CHANGELOG.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
+
+[features]
+default = ["async"]
+async = ["dep:embedded-hal-async"]
+# Derive `defmt::Format` on the public `Error`, `Measurement` and config enum
+# types. Opt-in so consumers that do not use defmt are not forced to depend on
+# it (or to make their I2C error type implement `defmt::Format`).
+defmt = ["dep:defmt"]
+
+[dependencies]
+embedded-hal       = "1.0"
+embedded-hal-async = { version = "1.0", optional = true }
+libm               = "0.2"
+defmt              = { version = "1.0.1", optional = true }
+
+# Examples run on the host against a simulated chip (`examples/common`).
+[[example]]
+name              = "bmp581_async"
+required-features = ["async"]
+
+[package.metadata.docs.rs]
+# Build docs with every feature so the async API and defmt impls are shown.
+all-features = true

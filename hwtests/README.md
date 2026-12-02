@@ -9,9 +9,10 @@
 > **It can't be run outside the project yet.** It needs pytest-hwi, probectl, edeploy and boardspec, which aren't
 > published. The crate builds and tests without them; nothing here is part of its build, package or CI.
 
-A [pytest-hwi](https://github.com/DanSimon/pytest-hwi) suite that runs the drivers on real sensors. Each test leases
-a bench board by the facts in its board spec, builds an on-target test firmware (`firmware/`) for that spec, and
-runs one area of its cases with `probe-rs run`. Every case runs once blocking and once async, over I2C.
+A [pytest-hwi](https://github.com/DanSimon/embedded-tools/tree/v0.1.0/pytest-hwi) suite that runs the drivers on real
+sensors. Each test leases a bench board by the facts in its board spec, builds an on-target test firmware (`firmware/`)
+for that spec, and runs one area of its cases with `probe-rs run`. Every case runs once blocking and once async, over
+I2C.
 
 This directory is a uv project of its own, with its own lock file, so run everything from here:
 

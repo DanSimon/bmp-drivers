@@ -8,8 +8,8 @@ resolution-markers = [
 
 [manifest]
 overrides = [
-    { name = "boardspec", git = "https://github.com/DanSimon/pytest-hwi?subdirectory=boardspec-py&rev=cb671d76caa1a1adbc1b1e2746863cfadd1d45db" },
-    { name = "probectl", git = "https://github.com/DanSimon/pytest-hwi?subdirectory=probectl&rev=cb671d76caa1a1adbc1b1e2746863cfadd1d45db" },
+    { name = "boardspec", git = "https://github.com/DanSimon/embedded-tools?subdirectory=boardspec-py&rev=v0.1.0" },
+    { name = "probectl", git = "https://github.com/DanSimon/embedded-tools?subdirectory=probectl&rev=v0.1.0" },
 ]
 
 [[package]]
@@ -94,17 +94,17 @@ dev = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "edeploy", git = "https://github.com/DanSimon/pytest-hwi?subdirectory=edeploy&rev=cb671d76caa1a1adbc1b1e2746863cfadd1d45db" },
+    { name = "edeploy", git = "https://github.com/DanSimon/embedded-tools?subdirectory=edeploy&rev=v0.1.0" },
     { name = "mypy", specifier = ">=2.4.0" },
     { name = "pytest", specifier = ">=8.0" },
-    { name = "pytest-hwi", extras = ["xdist"], git = "https://github.com/DanSimon/pytest-hwi?subdirectory=pytest-hwi&rev=cb671d76caa1a1adbc1b1e2746863cfadd1d45db" },
+    { name = "pytest-hwi", extras = ["xdist"], git = "https://github.com/DanSimon/embedded-tools?subdirectory=pytest-hwi&rev=v0.1.0" },
     { name = "ruff", specifier = ">=0.14" },
 ]
 
 [[package]]
 name = "boardspec"
 version = "0.1.0"
-source = { git = "https://github.com/DanSimon/pytest-hwi?subdirectory=boardspec-py&rev=cb671d76caa1a1adbc1b1e2746863cfadd1d45db#cb671d76caa1a1adbc1b1e2746863cfadd1d45db" }
+source = { git = "https://github.com/DanSimon/embedded-tools?subdirectory=boardspec-py&rev=v0.1.0#f1eaa92b20d75ec3e48fc209ace66260f1dbe9ad" }
 dependencies = [
     { name = "pyyaml" },
 ]
@@ -130,7 +130,7 @@ wheels = [
 [[package]]
 name = "edeploy"
 version = "0.1.0"
-source = { git = "https://github.com/DanSimon/pytest-hwi?subdirectory=edeploy&rev=cb671d76caa1a1adbc1b1e2746863cfadd1d45db#cb671d76caa1a1adbc1b1e2746863cfadd1d45db" }
+source = { git = "https://github.com/DanSimon/embedded-tools?subdirectory=edeploy&rev=v0.1.0#f1eaa92b20d75ec3e48fc209ace66260f1dbe9ad" }
 dependencies = [
     { name = "boardspec" },
     { name = "click" },
@@ -331,7 +331,7 @@ wheels = [
 [[package]]
 name = "probectl"
 version = "0.1.0"
-source = { git = "https://github.com/DanSimon/pytest-hwi?subdirectory=probectl&rev=cb671d76caa1a1adbc1b1e2746863cfadd1d45db#cb671d76caa1a1adbc1b1e2746863cfadd1d45db" }
+source = { git = "https://github.com/DanSimon/embedded-tools?subdirectory=probectl&rev=v0.1.0#f1eaa92b20d75ec3e48fc209ace66260f1dbe9ad" }
 dependencies = [
     { name = "click" },
     { name = "pyusb" },
@@ -366,7 +366,7 @@ wheels = [
 [[package]]
 name = "pytest-hwi"
 version = "0.1.0"
-source = { git = "https://github.com/DanSimon/pytest-hwi?subdirectory=pytest-hwi&rev=cb671d76caa1a1adbc1b1e2746863cfadd1d45db#cb671d76caa1a1adbc1b1e2746863cfadd1d45db" }
+source = { git = "https://github.com/DanSimon/embedded-tools?subdirectory=pytest-hwi&rev=v0.1.0#f1eaa92b20d75ec3e48fc209ace66260f1dbe9ad" }
 dependencies = [
     { name = "boardspec" },
     { name = "probectl" },

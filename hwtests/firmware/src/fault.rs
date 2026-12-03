@@ -11,8 +11,8 @@ unsafe extern "C" {
 }
 
 /// The bytes of the stack used since reset, and its size. cortex-m-rt's
-/// `paint-stack` fills the stack at reset; the lowest word that no longer
-/// holds the paint marks the deepest point the stack reached.
+/// `paint-stack` fills the stack at reset; the lowest word whose paint was
+/// overwritten marks the deepest point the stack reached.
 pub fn stack_used() -> (usize, usize) {
     let top = (&raw const _stack_start) as usize;
     let mut word = &raw const _stack_end;

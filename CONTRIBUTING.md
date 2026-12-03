@@ -12,7 +12,8 @@ support alike. To report a security issue, don't open an issue: see
 
 You need:
 
-- Rust 1.88 or later (`rust-version` in `Cargo.toml`)
+- Rust 1.88 or later (`rust-version` in `Cargo.toml`), with the `rustfmt` and
+  `clippy` components: `rustup component add rustfmt clippy`
 - Python 3, for `tools/unasync.py`
 - [pre-commit](https://pre-commit.com)
 - [uv](https://docs.astral.sh/uv/), only for commits that touch `hwtests/`
@@ -78,8 +79,10 @@ cargo +1.88 test --all-features
 cargo +1.88 test --no-default-features
 
 # The dependency audit against deny.toml (advisories, licenses, sources),
-# which CI also runs weekly
-cargo install --locked cargo-deny@0.22
+# which CI also runs weekly. cargo-deny 0.22 needs Rust 1.95 or later to
+# build, so install it with a recent stable toolchain.
+rustup toolchain install stable
+cargo +stable install --locked "cargo-deny@^0.22"
 cargo deny check
 ```
 

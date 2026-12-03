@@ -1,7 +1,8 @@
 """A leased board as the tests drive it: its spec, its probe, and the test
 firmware built for it. `Target.check` runs one area's cases with `probe-rs run`
 (one filter per run: probe-rs 0.32 runs nothing when given two) and fails
-naming the cases that failed, with their defmt output."""
+naming the cases that failed, with their defmt output, and for a case that
+faulted, the fault decoded by the firmware and by `probe-rs attach`."""
 
 import json
 import os
@@ -50,6 +51,36 @@ def _tail(text: str, lines: int = 30) -> str:
     return "\n".join(ANSI.sub("", text).strip().splitlines()[-lines:])
 
 
+HALTED = "The CPU halted unexpectedly"
+"""How probe-rs 0.32's test runner ends a run whose case faulted: it catches
+the HardFault vector itself (`run`'s `--no-catch-hardfault` doesn't reach it),
+before the case's last defmt lines are read."""
+
+ATTACH_TIMEOUT_SECS = 30
+"""After a fault, how long `probe-rs attach` may take to collect the
+firmware's HardFault report and backtrace."""
+
+FAULT_LINES = 30
+"""How much of the backtrace, from the faulting frame on, a fault shows."""
+
+
+def fault_report(output: str) -> str:
+    """The fault in `probe-rs attach` output after a run ended in one: the
+    firmware's `HardFault:` line (PC, LR, fault status registers, stack used)
+    and probe-rs's backtrace from the faulting frame on (the frames above it
+    are the handler's own panic). Without the firmware's line, the handler
+    never ran (a lockup resets the chip): the output's tail instead."""
+    lines = ANSI.sub("", output).strip().splitlines()
+    report = [line for line in lines if "HardFault: " in line]
+    if not report:
+        return "the firmware's HardFault handler didn't report; `probe-rs attach` saw:\n" + _tail(
+            output
+        )
+    start = next((i for i, line in enumerate(lines) if "HardFault <Cause" in line), len(lines))
+    frames = [line for line in lines[start:] if not line.startswith("Error: ")]
+    return "\n".join(report + frames[:FAULT_LINES])
+
+
 LOG_LINES = 15
 """How many of a failed case's last defmt lines its failure shows."""
 
@@ -78,11 +109,13 @@ class Case:
 
 @dataclass
 class Run:
-    """The cases one `probe-rs run` ran, in order, and its whole output."""
+    """The cases one `probe-rs run` ran, in order, its whole output, and the
+    fault it ended in (`fault_report`), if any."""
 
     cases: list[Case]
     returncode: int
     output: str
+    fault: str = ""
 
     def failed(self) -> list[Case]:
         """The cases that didn't pass, including one the run ended inside."""
@@ -176,7 +209,26 @@ class Target:
         result = _run(cmd, RUN_TIMEOUT_SECS)
         output = result.stdout + result.stderr
         print(ANSI.sub("", output))
-        return Run(parse(result.stdout), result.returncode, output)
+        run = Run(parse(result.stdout), result.returncode, output)
+        if HALTED in output:
+            run.fault = self.attach()
+            print(run.fault)
+        return run
+
+    def attach(self) -> str:
+        """After a run that ended in a fault: attach to the core, which waits
+        in the firmware's HardFault handler, and return the fault it reports
+        (`fault_report`)."""
+        cmd = [*self._probe("attach"), str(self.elf)]
+        try:
+            result = _run(cmd, ATTACH_TIMEOUT_SECS)
+            output = result.stdout + result.stderr
+        except subprocess.TimeoutExpired as e:
+            output = "".join(
+                part.decode(errors="replace") if isinstance(part, bytes) else part or ""
+                for part in (e.stdout, e.stderr)
+            )
+        return fault_report(output)
 
     def check(self, area: str) -> None:
         """Run an area's cases (`<model>::<area>::`): pass when at least one
@@ -188,6 +240,7 @@ class Target:
         assert not failed, (
             f"{len(failed)} of {len(run.cases)} cases in {area} failed:\n"
             + "\n".join(c.summary() for c in failed)
+            + (f"\nfault:\n{run.fault}" if run.fault else "")
         )
         assert run.returncode == 0, (
             f"probe-rs exited {run.returncode} with every case passed:\n{_tail(run.output)}"

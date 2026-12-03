@@ -73,6 +73,18 @@ pytest test runs one area's cases, flashing once, and fails naming the failed ca
 summary ends with a `boards` section naming each board the tests ran on, with its port and spec. Cases log what they
 read before asserting, so a failure shows the values.
 
+A case that faults ends the run: probe-rs reports `The CPU halted unexpectedly`, and may not have read the case's
+last defmt lines. The test then attaches to the board with `probe-rs attach`, and its failure shows a `fault:`
+section with:
+
+- the firmware's `HardFault:` line: the stacked PC and LR, xPSR, the fault status registers (CFSR, HFSR, MMFAR,
+  BFAR), and `stack=<used>/<size>`, the most stack the case used, in bytes;
+- probe-rs's backtrace from the faulting frame on, with the fault's cause, and the function and source line it
+  happened in.
+
+If the `HardFault:` line is missing, the handler never ran (a fault in the handler locks the core up, and the chip
+resets), and the section shows what `probe-rs attach` printed instead.
+
 The smoke areas (`detect`, `reads`, `stable`) are in `src/<model>.rs`. The comprehensive areas' bodies are in
 `src/<model>/full.rs`, each written once over a mode type parameter (`src/mode.rs`) and run as a `…_blocking` and an
 `…_async` case; `src/<model>/sensor.rs` wraps the driver so each call takes the blocking or the `_async` method by that

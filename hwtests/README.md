@@ -74,8 +74,8 @@ summary ends with a `boards` section naming each board the tests ran on, with it
 read before asserting, so a failure shows the values.
 
 A case that faults or resets the chip ends the run: probe-rs reports `The CPU halted unexpectedly` for both, and may
-not have read the case's last defmt lines. The test then attaches to the board with `probe-rs attach`, and its failure shows a `fault:`
-section with:
+not have read the case's last defmt lines. The test then attaches to the board with `probe-rs attach`, and its failure
+shows a `fault:` section with:
 
 - the firmware's `HardFault:` line: the stacked PC and LR, xPSR, the fault status registers (CFSR, HFSR, MMFAR,
   BFAR), and `stack=<used>/<size>`, the most stack the case used, in bytes;

@@ -52,9 +52,10 @@ def _tail(text: str, lines: int = 30) -> str:
 
 
 HALTED = "The CPU halted unexpectedly"
-"""How probe-rs 0.32's test runner ends a run whose case faulted: it catches
-the HardFault vector itself (`run`'s `--no-catch-hardfault` doesn't reach it),
-before the case's last defmt lines are read."""
+"""How probe-rs 0.32's test runner ends a run whose case faulted or reset the
+chip: it catches the HardFault and reset vectors itself (`run`'s
+`--no-catch-hardfault` doesn't reach it), and stops before reading the case's
+last defmt lines."""
 
 ATTACH_TIMEOUT_SECS = 30
 """After a fault, how long `probe-rs attach` may take to collect the
@@ -69,13 +70,12 @@ def fault_report(output: str) -> str:
     firmware's `HardFault:` line (PC, LR, fault status registers, stack used)
     and probe-rs's backtrace from the faulting frame on (the frames above it
     are the handler's own panic). Without the firmware's line, the handler
-    never ran (a lockup resets the chip): the output's tail instead."""
+    never ran: the chip reset (or a fault in the handler locked it up, which
+    resets it too), and the output's tail shows where it started over."""
     lines = ANSI.sub("", output).strip().splitlines()
     report = [line for line in lines if "HardFault: " in line]
     if not report:
-        return "the firmware's HardFault handler didn't report; `probe-rs attach` saw:\n" + _tail(
-            output
-        )
+        return "no HardFault report: the chip reset. `probe-rs attach` saw:\n" + _tail(output)
     start = next((i for i, line in enumerate(lines) if "HardFault <Cause" in line), len(lines))
     frames = [line for line in lines[start:] if not line.startswith("Error: ")]
     return "\n".join(report + frames[:FAULT_LINES])

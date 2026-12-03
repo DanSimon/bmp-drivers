@@ -103,10 +103,10 @@ def test_fault_report() -> None:
 
 
 def test_fault_report_no_handler() -> None:
-    """A chip that reset after the fault: no HardFault line, so the tail."""
+    """A chip that reset: no HardFault line, so the tail."""
     attached = (
         "[ERROR] panicked at embedded-test-0.7.3/src/export.rs:62:41\nError: Application exit"
     )
     report = fault_report(attached)
-    assert report.startswith("the firmware's HardFault handler didn't report")
+    assert report.startswith("no HardFault report: the chip reset.")
     assert report.endswith("Error: Application exit")

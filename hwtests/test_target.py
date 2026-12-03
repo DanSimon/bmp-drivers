@@ -1,7 +1,8 @@
-"""The `probe-rs run --format json` parser, on output captured from probe-rs
-0.32 and embedded-test 0.7.3 on the bench (trimmed). Needs no rig."""
+"""The `probe-rs run --format json` parser and the fault report, on output
+captured from probe-rs 0.32 and embedded-test 0.7.3 on the bench (trimmed).
+Needs no rig."""
 
-from .target import Case, parse
+from .target import Case, fault_report, parse
 
 PASSED = """\
      Finished in 2.26s
@@ -70,3 +71,42 @@ def test_parse_cut_short() -> None:
     running, which counts as failed."""
     cases = parse(PASSED.split('{ "type": "test", "name": "bmp180::detect::new_async"')[0])
     assert cases == [Case("bmp180::detect::new_async", "running", cases[0].output)]
+
+
+ATTACHED = """\
+[ERROR] HardFault: pc=0x00000f42 lr=0x000088c3 xpsr=0x61000000 cfsr=0x00008200 hfsr=0x40000000 \
+mmfar=0x20040000 bfar=0x20040000 stack=2772/239940 (bmp_hwtest firmware/src/fault.rs:35)
+[ERROR] ====================== PANIC ====================== \
+(embedded_test embedded-test-0.7.3/src/fmt.rs:62)
+[ERROR] panicked at src/fault.rs:52:5 (embedded_test embedded-test-0.7.3/src/fmt.rs:62)
+Firmware exited with: Application exit (Aborted)
+Core 0
+    Frame 0: syscall_readonly @ 0x19470 inline
+        semihosting-0.1.26/src/sys/arm_compat/syscall/arm.rs:93:9
+    Frame 7: __cortex_m_rt_HardFault @ 0xf08
+        firmware/src/fault.rs:52:5
+    Frame 9: HardFault <Cause: Escalated BusFault <Cause: Precise data access error at location: \
+0x20040000>> @ 0xf42
+    Frame 12: deliberate_fault @ 0xf42
+        firmware/src/bmp180/full.rs:157:50
+Error: Application exit
+"""
+
+
+def test_fault_report() -> None:
+    """The firmware's line and the backtrace from the faulting frame on."""
+    report = fault_report(ATTACHED).splitlines()
+    assert report[0].startswith("[ERROR] HardFault: pc=0x00000f42")
+    assert report[1].strip().startswith("Frame 9: HardFault <Cause: Escalated BusFault")
+    assert report[-1].strip() == "firmware/src/bmp180/full.rs:157:50"
+    assert not any("PANIC" in line or "Frame 7" in line for line in report)
+
+
+def test_fault_report_no_handler() -> None:
+    """A chip that reset: no HardFault line, so the tail."""
+    attached = (
+        "[ERROR] panicked at embedded-test-0.7.3/src/export.rs:62:41\nError: Application exit"
+    )
+    report = fault_report(attached)
+    assert report.startswith("no HardFault report: the chip reset.")
+    assert report.endswith("Error: Application exit")

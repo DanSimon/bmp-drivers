@@ -3,7 +3,7 @@
 //! module per model (`<model>::<area>::<case>`), with the smoke areas in the
 //! module and the comprehensive areas' bodies in its `full.rs`. `probe-rs run`
 //! runs the cases one by one, with a reset between them; a board's binary
-//! holds only its own sensors' cases.
+//! holds only its own sensors' cases. A fault reports itself (`fault.rs`).
 
 #![no_std]
 #![no_main]
@@ -12,6 +12,7 @@ use defmt_rtt as _;
 
 mod board;
 mod check;
+mod fault;
 mod mode;
 
 #[cfg(spec_bmp180)]

@@ -25,7 +25,7 @@ pub(super) struct Calib {
 }
 
 impl Calib {
-    /// Parse the 21-byte trim block starting at REG_CALIB (0x31).
+    /// Parses the 21-byte trim block starting at REG_CALIB (0x31).
     ///
     /// Byte layout per the BMP390 datasheet (BST-BMP390-DS002), section
     /// 3.11.1 (Table 24): little-endian words. Scaling into `f64` per section
@@ -107,9 +107,6 @@ impl Calib {
     }
 }
 
-/// Tests for the coefficient scaling and the polynomial, with isolated
-/// coefficients whose expected outputs are hand-derivable from the reference
-/// formulas, plus the reference vector.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -166,8 +163,7 @@ mod tests {
 
     #[test]
     fn reference_vector() {
-        // The datasheet's section 8.4-8.6 formulas, evaluated in double
-        // precision outside this crate: 22.4524651 °C, 99539.84969 Pa.
+        // The reference result of `tests/io/bmp390.rs` (`REF_T`, `REF_P`).
         let (t, p) = Calib::from_raw(&TRIM).compensate(RAW_T, RAW_P);
         assert!((t - 22.452_465).abs() < 1e-5, "{t}");
         assert!((p - 99_539.85).abs() < 0.01, "{p}");

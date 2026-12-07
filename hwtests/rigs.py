@@ -21,11 +21,11 @@ class Board(BenchRig[Target]):
         self.sensors = sensors
 
     def detect(self) -> bool:
-        """The spec's chip answers on the leased board's port."""
+        """Check that the spec's chip answers on the leased board's port."""
         return Target.detect(self.spec["probe.chip"], self.selector)
 
     def open(self) -> Target:
-        """The board, with the test firmware built for its spec."""
+        """Return the board, with the test firmware built for its spec."""
         board = self.board
         assert board is not None
         leased = f"{board.name} on {self.port} ({self.spec.name})"

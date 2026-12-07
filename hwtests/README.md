@@ -89,8 +89,13 @@ starting over (a backtrace in `__embedded_test_start`).
 The smoke areas (`detect`, `reads`, `stable`) are in `src/<model>.rs`. The comprehensive areas' bodies are in
 `src/<model>/full.rs`, each written once over a mode type parameter (`src/mode.rs`) and run as a `…_blocking` and an
 `…_async` case; `src/<model>/sensor.rs` wraps the driver so each call takes the blocking or the `_async` method by that
-mode. Each area's tolerances are constants at the top of its body's file, with the datasheet figure they rest on and,
-where the bench's parts needed more, what they showed.
+mode. Each area's tolerances are constants at the top of its body's file, with the datasheet figure they rest on.
+
+Some tolerances are wider than the datasheet figure alone, to cover what a bench part showed:
+
+- BMP390 (2026-12-01): its readings shift with the oversampling setting. At ×32 pressure they fell by about 20 Pa as
+  the temperature oversampling rose from ×1 to ×32, and its first reading after power-up sat about 10 Pa above the
+  rest, 29 Pa apart in all. The BMP390's and BMP581's `forced` pressure tolerances leave room for such an offset.
 
 To build it for an example spec, from `firmware/`:
 

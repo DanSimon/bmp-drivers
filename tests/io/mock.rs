@@ -55,13 +55,14 @@ pub fn set_wire(wire: Wire) {
     WIRE.with(|w| w.set(wire));
 }
 
-/// Whether this test's expected events are SPI-framed.
+/// Returns whether this test's expected events are SPI-framed.
 pub fn on_spi() -> bool {
     matches!(WIRE.with(Cell::get), Wire::Spi { .. })
 }
 
-/// Expected write of `data` to `reg`: I2C `write(addr, [reg, data…])`, or one
-/// SPI transaction sending `reg` with bit 7 (the read bit) clear, then `data`.
+/// Returns the expected write of `data` to `reg`: I2C `write(addr, [reg,
+/// data…])`, or one SPI transaction sending `reg` with bit 7 (the read bit)
+/// clear, then `data`.
 pub fn write(reg: u8, data: &[u8]) -> Event {
     match WIRE.with(Cell::get) {
         Wire::I2c => Event::Write {
@@ -76,9 +77,9 @@ pub fn write(reg: u8, data: &[u8]) -> Event {
     }
 }
 
-/// Expected read of `len` bytes from `reg`: I2C `write_read(addr, [reg],
-/// buf)`, or one SPI transaction sending `reg` with bit 7 set and the chip's
-/// dummy bytes, then reading `len` bytes.
+/// Returns the expected read of `len` bytes from `reg`: I2C
+/// `write_read(addr, [reg], buf)`, or one SPI transaction sending `reg` with
+/// bit 7 set and the chip's dummy bytes, then reading `len` bytes.
 pub fn read(reg: u8, len: usize) -> Event {
     match WIRE.with(Cell::get) {
         Wire::I2c => Event::Read { reg, len },
@@ -90,7 +91,8 @@ pub fn read(reg: u8, len: usize) -> Event {
     }
 }
 
-/// Expected SPI transaction, raw bytes: write `tx`, then read `rx` bytes.
+/// Returns the expected SPI transaction, raw: write `tx`, then read `rx`
+/// bytes.
 /// The `new_spi_wire` tests write their bytes with this rather than [`read`]
 /// and [`write`]: those helpers frame SPI the same way the driver's
 /// interface does, so a framing mistake shared by both would pass unseen.
@@ -125,7 +127,7 @@ impl digital::Error for MockError {
     }
 }
 
-/// Expected `delay_ms(ms)`.
+/// Returns the expected `delay_ms(ms)`.
 pub fn delay_ms(ms: u32) -> Event {
     Event::Delay {
         ns: u64::from(ms) * 1_000_000,
@@ -177,7 +179,7 @@ impl State {
 pub struct Mock(Rc<RefCell<State>>);
 
 impl Mock {
-    /// A mock that accepts traffic for `addr` only.
+    /// Returns a mock that accepts traffic for `addr` only.
     pub fn new(addr: u8) -> Self {
         Self(Rc::new(RefCell::new(State {
             addr,
@@ -189,7 +191,7 @@ impl Mock {
         })))
     }
 
-    /// The INT pin to hand to the driver's interrupt reads.
+    /// Returns the INT pin to hand to the driver's interrupt reads.
     pub fn pin(&self) -> MockPin {
         MockPin(self.clone())
     }
@@ -208,12 +210,12 @@ impl Mock {
         self.0.borrow_mut().pin_fail = true;
     }
 
-    /// The I2C bus to hand to the driver.
+    /// Returns the I2C bus to hand to the driver.
     pub fn i2c(&self) -> MockI2c {
         MockI2c(self.clone())
     }
 
-    /// The SPI device to hand to the driver (the address is unused).
+    /// Returns the SPI device to hand to the driver (the address is unused).
     pub fn spi(&self) -> MockSpi {
         MockSpi(self.clone())
     }
@@ -224,7 +226,7 @@ impl Mock {
         self.0.borrow_mut().fail = true;
     }
 
-    /// The delay provider to hand to the driver.
+    /// Returns the delay provider to hand to the driver.
     pub fn delay(&self) -> MockDelay {
         MockDelay(self.clone())
     }
@@ -247,7 +249,8 @@ impl Mock {
         self.0.borrow_mut().log.push(Event::Delay { ns });
     }
 
-    /// The one I2C implementation behind both the blocking and async traits.
+    /// Logs and answers one I2C transaction, for the blocking and the async
+    /// trait alike.
     fn i2c_transaction(&self, addr: u8, ops: &mut [Operation<'_>]) -> Result<(), MockError> {
         let mut st = self.0.borrow_mut();
         if st.fail {
@@ -283,9 +286,9 @@ impl Mock {
         Ok(())
     }
 
-    /// The one SPI implementation behind both the blocking and async traits.
-    /// It accepts the two shapes a register access takes: a header written
-    /// then data read, or a control byte and one value written.
+    /// Logs and answers one SPI transaction, for the blocking and the async
+    /// trait alike. It accepts the two shapes a register access takes: a
+    /// header written then data read, or a control byte and one value written.
     fn spi_transaction(&self, ops: &mut [spi::Operation<'_, u8>]) -> Result<(), MockError> {
         let mut st = self.0.borrow_mut();
         if st.fail {
@@ -402,7 +405,8 @@ impl Raw for MockSpi {
 pub struct MockPin(Mock);
 
 impl MockPin {
-    /// One blocking check, asking `is_high` (`high`) or `is_low`.
+    /// Logs one blocking check, asking `is_high` (`high`) or `is_low`, and
+    /// answers it from the script.
     fn check(&mut self, high: bool) -> Result<bool, MockError> {
         let mut st = self.0.0.borrow_mut();
         if st.pin_fail {
@@ -417,9 +421,9 @@ impl MockPin {
         Ok(level == high)
     }
 
-    /// An async level wait for `high`: logged, then ready if that level is
-    /// still to come in the script (taking the levels up to it), and pending
-    /// for ever if it isn't.
+    /// Logs an async level wait for `high`, then is ready if that level is
+    /// still to come in the script (taking the levels up to it), or pends for
+    /// ever if it isn't.
     #[cfg(feature = "async")]
     async fn wait_level(&mut self, high: bool) -> Result<(), MockError> {
         let found = {
@@ -609,25 +613,25 @@ pub fn assert_ends_with(actual: &[Event], expected: &[Event]) {
     );
 }
 
-/// `n` polls of the one-byte `reg`, with a 1 ms wait after each: the shape of
-/// every driver's data-ready loop.
+/// Returns `n` polls of the one-byte `reg`, with a 1 ms wait after each: the
+/// shape of every driver's data-ready loop.
 pub fn polls(reg: u8, n: usize) -> Vec<Event> {
     (0..n).flat_map(|_| [read(reg, 1), delay_ms(1)]).collect()
 }
 
-/// A poll of the one-byte `reg` that gives up after `timeout_ms` 1 ms waits:
-/// a check at once, then a wait and a check per millisecond. The shape of a
-/// timed-out `read_normal(timeout_ms)`.
+/// Returns a poll of the one-byte `reg` that gives up after `timeout_ms` 1 ms
+/// waits: a check at once, then a wait and a check per millisecond. This is
+/// the shape of a timed-out `read_normal(timeout_ms)`.
 pub fn timed_out(reg: u8, timeout_ms: usize) -> Vec<Event> {
     let mut ev = vec![read(reg, 1)];
     ev.extend((0..timeout_ms).flat_map(|_| [delay_ms(1), read(reg, 1)]));
     ev
 }
 
-/// The pin part of an interrupt read whose pin becomes active (high if
-/// `high`) after `inactive` inactive checks. Blocking: the inactive checks,
-/// each followed by a 1 ms wait, then the active one. Async: one level wait,
-/// and no timeout delay (the pin wins the race).
+/// Returns the pin part of an interrupt read whose pin becomes active (high
+/// if `high`) after `inactive` inactive checks. Blocking: the inactive
+/// checks, each followed by a 1 ms wait, then the active one. Async: one
+/// level wait, and no timeout delay (the pin wins the race).
 pub fn pin_active(mode: Mode, high: bool, inactive: usize) -> Vec<Event> {
     match mode {
         Mode::Blocking => {
@@ -642,10 +646,10 @@ pub fn pin_active(mode: Mode, high: bool, inactive: usize) -> Vec<Event> {
     }
 }
 
-/// The pin part of an interrupt read whose pin never goes active (high if
-/// `high`) within `timeout_ms`. Blocking: a check at once, then a 1 ms wait
-/// and a check per millisecond. Async: one level wait, then the timeout
-/// delay, which wins.
+/// Returns the pin part of an interrupt read whose pin never goes active
+/// (high if `high`) within `timeout_ms`. Blocking: a check at once, then a
+/// 1 ms wait and a check per millisecond. Async: one level wait, then the
+/// timeout delay, which wins.
 pub fn pin_timeout(mode: Mode, high: bool, timeout_ms: u32) -> Vec<Event> {
     match mode {
         Mode::Blocking => {

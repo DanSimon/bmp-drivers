@@ -1,6 +1,6 @@
 //! BMP280 I/O: the register sequences behind every bus-touching method, and
-//! the `GetMeasurementAsync` impl. Hand-written source; `tools/unasync.py`
-//! generates the blocking twin, `io_blocking.rs`, from it.
+//! the `GetMeasurementAsync` impl. The source of `io_blocking.rs` (see
+//! `tools/unasync.py`).
 
 use super::*;
 use crate::bus::{I2cInterface, InterfaceAsync, SpiInterface};
@@ -50,15 +50,18 @@ async fn reset_async<B: InterfaceAsync, D: DelayNs>(
 
 impl<I2C: I2c, D: DelayNs> Bmp280<I2cInterface<I2C>, D> {
     /// Initialize the driver over I2C, for the chip at 7-bit address `addr`:
-    /// verify chip ID, soft-reset, read calibration.
+    /// the chip-ID check and soft reset of every constructor (see the [crate
+    /// docs](crate)), the wait for the NVM copy, then the calibration read.
+    ///
+    /// Returns [`Error::NvmError`] if the NVM copy never finishes.
     pub async fn new_async(i2c: I2C, delay: D, addr: u8) -> Result<Self, Error<I2C::Error>> {
         Self::init_async(I2cInterface::new(i2c, addr), delay).await
     }
 }
 
 impl<SPI: SpiDevice, D: DelayNs> Bmp280<SpiInterface<SPI>, D> {
-    /// Initialize the driver over 4-wire SPI: verify chip ID, soft-reset,
-    /// read calibration.
+    /// Initialize the driver over 4-wire SPI, as
+    /// [`new_async`](Bmp280::new_async) does over I2C.
     ///
     /// `spi` owns chip select. The chip selects SPI the first time CSB goes
     /// low, and stays in SPI mode until the next power-on reset.
@@ -68,8 +71,7 @@ impl<SPI: SpiDevice, D: DelayNs> Bmp280<SpiInterface<SPI>, D> {
 }
 
 impl<B: InterfaceAsync, D: DelayNs> Bmp280<B, D> {
-    /// The constructors' sequence, over a built interface: verify chip ID,
-    /// soft-reset, wait for the NVM copy, read calibration.
+    /// Runs the constructors' sequence over a built interface.
     async fn init_async(mut bus: B, mut delay: D) -> Result<Self, Error<B::Error>> {
         let chip_id = bus.read_reg_async(REG_CHIP_ID).await?;
         if chip_id != CHIP_ID {
@@ -100,16 +102,17 @@ impl<B: InterfaceAsync, D: DelayNs> Bmp280<B, D> {
     ///
     /// The device returns to Sleep automatically after the measurement.
     ///
-    /// The first call, a call with settings other than the last successful
-    /// one's, and the first call after
+    /// A call that repeats the last successful call's settings, with no
     /// [`start_normal_async`](Self::start_normal_async),
     /// [`read_temperature_async`](Self::read_temperature_async),
-    /// [`soft_reset_async`](Self::soft_reset_async) or an error enter
-    /// Sleep and write `config` before the conversion, so the new settings
-    /// take even if the device was in Normal mode. Otherwise the chip still
-    /// holds the settings, and the call only starts the conversion (one write
-    /// instead of three). `config` is then not rewritten, so the chip's IIR
-    /// filter state is left as it is between calls.
+    /// [`soft_reset_async`](Self::soft_reset_async) or error since, only
+    /// starts the conversion: `config`, and with it the chip's IIR filter
+    /// state, is left as it is. Any other call enters Sleep and writes
+    /// `config` first, so the new settings take even if the device was in
+    /// Normal mode.
+    ///
+    /// Returns [`Error::Timeout`] if the conversion doesn't end in time (see
+    /// the [module docs](crate::bmp280)).
     pub async fn read_forced_async(
         &mut self,
         osr_p: OsrP,
@@ -154,10 +157,9 @@ impl<B: InterfaceAsync, D: DelayNs> Bmp280<B, D> {
     /// conversion skipped (`osrs_p = 000`): faster and lower-power than a
     /// [`read_forced_async`](Self::read_forced_async).
     ///
-    /// Enters Sleep and writes `config` with the IIR filter off every time,
-    /// then runs one Forced conversion as `read_forced_async` does and reads
-    /// the 3 temperature bytes. The next `read_forced_async` writes its whole
-    /// configuration again.
+    /// It runs with the IIR filter off, waits and times out as
+    /// `read_forced_async` does, and makes the next `read_forced_async` write
+    /// its whole configuration again.
     pub async fn read_temperature_async(&mut self, osr_t: OsrT) -> Result<f32, Error<B::Error>> {
         self.forced = None;
         self.configure_forced_async(IirFilter::Off).await?;
@@ -196,13 +198,12 @@ impl<B: InterfaceAsync, D: DelayNs> Bmp280<B, D> {
 
     /// Read the latest measurement in Normal mode.
     ///
-    /// Waits until no conversion is in progress, then reads the output
-    /// registers, which hold the last complete sample. The BMP280 has no
-    /// data-ready flag, so this can't tell a new sample from one it has
-    /// already returned: called again before the next conversion has ended,
-    /// it returns the same sample. Call it at most once per sample period
-    /// (the conversion time plus the [`StandbyTime`]) for a new sample each
-    /// time.
+    /// Waits until no conversion is in progress, then reads the last complete
+    /// sample. The BMP280 has no data-ready flag, so this can't tell a new
+    /// sample from one it has already returned: called again before the next
+    /// conversion has ended, it returns the same sample. Call it at most once
+    /// per sample period (the conversion time plus the [`StandbyTime`]) for a
+    /// new sample each time.
     ///
     /// The `measuring` bit is checked at once, then after each 1 ms wait, up
     /// to `timeout_ms` waits; `read_normal_async(0)` reads only if no

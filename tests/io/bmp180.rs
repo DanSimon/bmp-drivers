@@ -1,9 +1,5 @@
 //! BMP180 sequence tests. Registers and bytes are from the BMP180 datasheet
 //! (BST-BMP180-DS000, sections 3.3–3.5 and 5), not the driver's constants.
-//!
-//! Read traces include the conversion waits: the datasheet maximum conversion
-//! times (section 3.3.1: 4.5 ms for temperature, 4.5 / 7.5 / 13.5 / 25.5 ms for
-//! pressure at oss 0–3) rounded up to whole milliseconds.
 
 use bmp_drivers::Error;
 use bmp_drivers::bmp180::{Bmp180, OversampleSetting};
@@ -29,7 +25,9 @@ const REG_CTRL_MEAS: u8 = 0xF4;
 const CMD_TEMP: u8 = 0x2E;
 /// Pressure command for oss = 0..=3: `0x34 + (oss << 6)`.
 const CMD_PRESS: [u8; 4] = [0x34, 0x74, 0xB4, 0xF4];
-/// Waits after the temperature and the oss = 0..=3 pressure commands, in ms.
+/// Waits after the temperature and the oss = 0..=3 pressure commands, in ms:
+/// the datasheet maximum conversion times (section 3.3.1: 4.5 ms for
+/// temperature, 4.5 / 7.5 / 13.5 / 25.5 ms for pressure) rounded up.
 const TEMP_WAIT_MS: u32 = 5;
 const PRESS_WAIT_MS: [u32; 4] = [5, 8, 14, 26];
 /// `out_msb`, start of the 2-byte UT / 3-byte UP result.
@@ -85,8 +83,8 @@ fn new(m: &Mock, mode: Mode, oss: OversampleSetting) -> Result<Dev, Error<MockEr
     )
 }
 
-/// A chip that answers the constructor, the driver built on it, and the log
-/// drained.
+/// Returns a chip that answers the constructor and the driver built on it,
+/// with the log drained.
 fn setup(mode: Mode, oss: OversampleSetting) -> (Mock, Dev) {
     let m = Mock::new(ADDR);
     m.script(REG_ID, [[CHIP_ID]]);
@@ -96,8 +94,8 @@ fn setup(mode: Mode, oss: OversampleSetting) -> (Mock, Dev) {
     (m, dev)
 }
 
-/// The trace of one `read` at `oss`: each command, its conversion wait, then
-/// the result read.
+/// Returns the trace of one `read` at `oss`: each command, its conversion
+/// wait, then the result read.
 fn read_trace(oss: usize) -> [Event; 6] {
     [
         write(REG_CTRL_MEAS, &[CMD_TEMP]),
@@ -117,8 +115,8 @@ fn new_trace(mode: Mode) {
     assert_eq!(m.take(), new_events());
 }
 
-/// What a successful constructor does: identify the chip, reset it, wait out
-/// the start-up time, read the calibration.
+/// Returns the trace of a successful constructor: identify the chip, reset
+/// it, wait out the start-up time, read the calibration.
 fn new_events() -> [Event; 4] {
     [
         read(REG_ID, 1),

@@ -28,8 +28,8 @@ pub const STABLE_SPREAD_PA: f32 = 60.0;
 /// sensor (BMP180, 0.1 °C) plus self-heating while it's read back to back.
 pub const STABLE_SPREAD_C: f32 = 0.5;
 
-/// The value of a driver call that must succeed, or a failure naming `what`
-/// and the error.
+/// Returns the value of a driver call that must succeed; panics naming `what`
+/// and the error otherwise.
 pub fn ok<T, E: defmt::Format>(what: &str, result: Result<T, E>) -> T {
     match result {
         Ok(value) => value,
@@ -73,7 +73,7 @@ pub struct Spread {
 }
 
 impl Spread {
-    /// An empty series, starting now.
+    /// Starts an empty series now.
     pub fn new() -> Self {
         Self {
             start: Instant::now(),
@@ -193,8 +193,8 @@ pub fn rate(what: &str, count: u32, elapsed: Duration, hz: f32, tolerance: f32) 
     );
 }
 
-/// A reading through the blocking model-agnostic trait, as application code
-/// generic over the sensor would take it.
+/// Reads through the blocking model-agnostic trait, as application code
+/// generic over the sensor would.
 pub fn measure<S: GetMeasurement>(
     sensor: &mut S,
     settings: SampleSettings,
@@ -202,8 +202,8 @@ pub fn measure<S: GetMeasurement>(
     sensor.get_measurement(settings)
 }
 
-/// A reading through the async model-agnostic trait, as application code
-/// generic over the sensor would take it.
+/// Reads through the async model-agnostic trait, as application code
+/// generic over the sensor would.
 pub async fn measure_async<S: GetMeasurementAsync>(
     sensor: &mut S,
     settings: SampleSettings,

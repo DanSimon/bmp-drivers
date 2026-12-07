@@ -6,9 +6,8 @@
 //! ([`Bmp280::new_spi`]), with one-shot reads ([`Bmp280::read_forced`]) and
 //! Normal mode ([`Bmp280::start_normal`], then [`Bmp280::read_normal`]).
 //!
-//! The BMP280 has no data-ready flag, only a `measuring` bit: `read_normal`
-//! waits until no conversion is running and reads the last complete sample.
-//! Called twice within one sample period, it returns the same sample twice.
+//! The BMP280 has no data-ready flag, only a `measuring` bit, so
+//! [`Bmp280::read_normal`] can return the same sample twice.
 //!
 //! # Timing
 //!
@@ -24,14 +23,12 @@
 //! | `read_normal(timeout_ms)` | `measuring` checked at once, then after each 1 ms wait, up to `timeout_ms` waits |
 //! | `start_normal`, `sleep`, `release` | none |
 //!
-//! Every wait goes through the delay provider: a blocking call spends it in
-//! `DelayNs`, an `_async` call awaits it. Each register access adds one bus
-//! transaction on top.
+//! Each register access adds one bus transaction on top. The [crate
+//! docs](crate) say how the waits run, blocking or async.
 
 use crate::generic::SampleSettings;
 
-// The methods that touch the bus. `io_async.rs` is the hand-written source;
-// `io_blocking.rs` is generated from it by `tools/unasync.py`.
+// The bus I/O; `io_blocking.rs` is generated, see `tools/unasync.py`.
 #[cfg(feature = "async")]
 mod io_async;
 mod io_blocking;
@@ -39,9 +36,7 @@ mod io_blocking;
 use crate::bus::{I2cInterface, SpiInterface};
 use crate::{Error, Measurement};
 
-// ---------------------------------------------------------------------------
 // Register addresses
-// ---------------------------------------------------------------------------
 
 const REG_CHIP_ID: u8 = 0xD0;
 const REG_RESET: u8 = 0xE0;
@@ -89,10 +84,6 @@ const NVM_COPY_TIMEOUT_MS: u32 = 10;
 pub const ADDR_SDO_LOW: u8 = 0x76;
 /// 7-bit I2C address with the SDO pin tied to VDDIO, `0x77`.
 pub const ADDR_SDO_HIGH: u8 = 0x77;
-
-// ---------------------------------------------------------------------------
-// Configuration enums
-// ---------------------------------------------------------------------------
 
 /// Pressure oversampling.
 ///
@@ -181,31 +172,32 @@ pub enum StandbyTime {
     Ms4000 = 7,
 }
 
-/// `ctrl_meas`: `osrs_t` in bits 7:5, `osrs_p` in bits 4:2, `mode` in 1:0.
+/// Packs `ctrl_meas`: `osrs_t` in bits 7:5, `osrs_p` in bits 4:2, `mode` in
+/// 1:0.
 fn ctrl_meas(osr_p: OsrP, osr_t: OsrT, mode: u8) -> u8 {
     ((osr_t as u8) << 5) | ((osr_p as u8) << 2) | mode
 }
 
-/// `ctrl_meas` for a temperature-only conversion: `osrs_t` in bits 7:5,
-/// `osrs_p = 000` (pressure skipped), `mode` in 1:0.
+/// Packs `ctrl_meas` for a temperature-only conversion: `osrs_t` in bits
+/// 7:5, `osrs_p = 000` (pressure skipped), `mode` in 1:0.
 fn ctrl_meas_temp_only(osr_t: OsrT, mode: u8) -> u8 {
     ((osr_t as u8) << 5) | mode
 }
 
-/// `config`: `t_sb` in bits 7:5, `filter` in bits 4:2 (`spi3w_en` off).
+/// Packs `config`: `t_sb` in bits 7:5, `filter` in bits 4:2 (`spi3w_en`
+/// off).
 fn config(standby: StandbyTime, iir: IirFilter) -> u8 {
     ((standby as u8) << 5) | ((iir as u8) << 2)
 }
 
-/// `ctrl_meas` with the power mode changed to Sleep and the oversampling bits
-/// of `ctrl` kept.
+/// Returns `ctrl` with the power mode changed to Sleep and the oversampling
+/// bits kept.
 fn ctrl_meas_sleep(ctrl: u8) -> u8 {
     (ctrl & !MODE_MASK) | MODE_SLEEP
 }
 
-/// Compile-time check that `OsrP` and `OsrT` can't ask for a skipped
-/// measurement; the first block is the control that the paths themselves
-/// resolve.
+/// Checks at compile time that `OsrP` and `OsrT` can't ask for a skipped
+/// measurement; the first block is the control, showing the paths resolve.
 ///
 /// ```
 /// let _ = bmp_drivers::bmp280::OsrP::X1;
@@ -221,10 +213,6 @@ fn ctrl_meas_sleep(ctrl: u8) -> u8 {
 /// ```
 #[cfg(doctest)]
 pub struct OsrHasNoSkip;
-
-// ---------------------------------------------------------------------------
-// Calibration data (private)
-// ---------------------------------------------------------------------------
 
 struct CalibrationData {
     t1: u16,
@@ -262,10 +250,6 @@ impl CalibrationData {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Driver
-// ---------------------------------------------------------------------------
-
 /// Settings a forced read applies: pressure and temperature oversampling,
 /// IIR filter.
 type ForcedConfig = (OsrP, OsrT, IirFilter);
@@ -281,9 +265,7 @@ type ForcedConfig = (OsrP, OsrT, IirFilter);
     feature = "async",
     doc = "",
     doc = "Prefer [`new_async`](Self::new_async) / [`new_spi_async`](Self::new_spi_async) in an async",
-    doc = "application: [`new`](Self::new) and [`new_spi`](Self::new_spi) block",
-    doc = "through the post-reset start-up time and the NVM copy,",
-    doc = "and on an executor that is a busy-wait with every other task starved."
+    doc = "application: see the [crate docs](crate)."
 )]
 pub struct Bmp280<B, D> {
     bus: B,
@@ -325,14 +307,11 @@ impl<SPI, D> Bmp280<SpiInterface<SPI>, D> {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Compensation (pure, shared between blocking and async)
-//
-// Follows BMP280 datasheet section 8.2 (32-bit integer formulas).
-// Pressure compensation internally uses i64 as the datasheet requires.
-// ---------------------------------------------------------------------------
+// Compensation: the datasheet's 32-bit integer formulas (section 8.2), with
+// i64 for the pressure as the datasheet requires. Pure, so shared by both I/O
+// paths.
 
-/// `t_fine`, the fine temperature both formulas start from, for a raw
+/// Returns `t_fine`, the fine temperature both formulas start from, for a raw
 /// temperature `adc_t`.
 fn t_fine(calib: &CalibrationData, adc_t: i32) -> i32 {
     let var1 = (((adc_t >> 3) - ((calib.t1 as i32) << 1)) * (calib.t2 as i32)) >> 11;
@@ -341,12 +320,12 @@ fn t_fine(calib: &CalibrationData, adc_t: i32) -> i32 {
     var1 + var2
 }
 
-/// The temperature in °C for `t_fine`, at the datasheet's 0.01 °C resolution.
+/// Converts `t_fine` to °C, at the datasheet's 0.01 °C resolution.
 fn t_fine_to_temperature(t_fine: i32) -> f32 {
     ((t_fine * 5 + 128) >> 8) as f32 / 100.0
 }
 
-/// The temperature half of [`compensate`]: `adc_t` alone into °C.
+/// Compensates a raw `adc_t` alone into °C.
 fn compensate_temp(calib: &CalibrationData, adc_t: i32) -> f32 {
     t_fine_to_temperature(t_fine(calib, adc_t))
 }
@@ -382,12 +361,13 @@ fn compensate(calib: &CalibrationData, adc_t: i32, adc_p: i32) -> Measurement {
     }
 }
 
-/// A 20-bit ADC value from its `msb`, `lsb`, `xlsb` bytes (`xlsb` bits 7:4).
+/// Assembles a 20-bit ADC value from its `msb`, `lsb`, `xlsb` bytes (`xlsb`
+/// bits 7:4).
 fn parse_adc20(b: &[u8; 3]) -> i32 {
     ((b[0] as i32) << 12) | ((b[1] as i32) << 4) | ((b[2] as i32) >> 4)
 }
 
-/// `(adc_t, adc_p)` from a 6-byte `press_msb` … `temp_xlsb` burst.
+/// Splits a 6-byte `press_msb` … `temp_xlsb` burst into `(adc_t, adc_p)`.
 fn parse_data(buf: &[u8; 6]) -> (i32, i32) {
     let (p, t) = buf.split_at(3);
     let adc_p = parse_adc20(p.try_into().unwrap());
@@ -395,14 +375,15 @@ fn parse_data(buf: &[u8; 6]) -> (i32, i32) {
     (adc_t, adc_p)
 }
 
-/// The [`Measurement`] in a 6-byte `press_msb` … `temp_xlsb` burst.
+/// Compensates a 6-byte `press_msb` … `temp_xlsb` burst into a
+/// [`Measurement`].
 fn measurement(calib: &CalibrationData, buf: &[u8; 6]) -> Measurement {
     let (adc_t, adc_p) = parse_data(buf);
     compensate(calib, adc_t, adc_p)
 }
 
-/// Pressure oversampling, temperature oversampling and IIR filter for each
-/// [`SampleSettings`] preset.
+/// Returns the pressure oversampling, temperature oversampling and IIR
+/// filter for a [`SampleSettings`] preset.
 fn preset(settings: SampleSettings) -> ForcedConfig {
     match settings {
         SampleSettings::Fast => (OsrP::X1, OsrT::X1, IirFilter::Off),
@@ -412,9 +393,8 @@ fn preset(settings: SampleSettings) -> ForcedConfig {
     }
 }
 
-/// Tests for the pure BMP280 compensation math against the Bosch datasheet's
-/// worked example (section 8.2), which publishes reference calibration + raw
-/// values and their expected outputs (t_fine = 128422, 25.08 °C, 100653.25 Pa).
+/// Tests the compensation math against the datasheet's worked example
+/// (section 8.2).
 #[cfg(test)]
 mod tests {
     use super::*;

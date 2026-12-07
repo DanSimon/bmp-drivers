@@ -1,8 +1,6 @@
 """The fixture the hardware tests take: `board`, the rig fixture over both
 rigs. A test that runs per sensor takes `board` and `sensor` together
-through `on` (some sensors) or `every_sensor`, which parametrize them over
-(rig, sensor) pairs: `test_x[trio-bmp280]`, `test_x[bmp581-bmp581]`. The
-run's summary ends with the boards the tests ran on."""
+through `on` or `every_sensor`: `test_x[trio-bmp280]`, `test_x[bmp581-bmp581]`."""
 
 import pytest
 from pytest_hwi import rig_fixture

@@ -31,10 +31,10 @@
 
 use crate::Error;
 
-// `async fn` in the public `InterfaceAsync` trait trips `async_fn_in_trait`;
-// it is allowed here because the generator rejects the word anywhere in its
-// output. As with `GetMeasurementAsync`, the futures are not required to be
-// `Send`, per `embedded-hal-async` convention.
+// The public `InterfaceAsync` trait's `async fn`s trip `async_fn_in_trait`.
+// The lint is allowed here, not in `io_async.rs`, because the generator
+// rejects the word anywhere in its output. The futures needn't be `Send`; see
+// `generic::GetMeasurementAsync`.
 #[cfg(feature = "async")]
 #[allow(async_fn_in_trait)]
 mod io_async;
@@ -114,14 +114,14 @@ impl<SPI> SpiInterface<SPI> {
         self.spi
     }
 
-    /// The bytes written before a read of `reg`: the control byte with the
-    /// read bit set, then the dummy bytes.
+    /// Returns the bytes written before a read of `reg`, and how many: the
+    /// control byte with the read bit set, then the dummy bytes.
     fn read_header(&self, reg: u8) -> ([u8; 2], usize) {
         ([reg | SPI_READ, 0x00], 1 + self.read_dummy_bytes)
     }
 
-    /// The two bytes of a write of `val` to `reg`: the control byte with the
-    /// read bit clear, then the value.
+    /// Returns the two bytes of a write of `val` to `reg`: the control byte
+    /// with the read bit clear, then the value.
     fn write_frame(reg: u8, val: u8) -> [u8; 2] {
         [reg & !SPI_READ, val]
     }

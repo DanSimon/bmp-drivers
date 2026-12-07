@@ -1,6 +1,6 @@
 //! BMP180 I/O: the register sequences behind every bus-touching method, and
-//! the `GetMeasurementAsync` impl. Hand-written source; `tools/unasync.py`
-//! generates the blocking twin, `io_blocking.rs`, from it.
+//! the `GetMeasurementAsync` impl. The source of `io_blocking.rs` (see
+//! `tools/unasync.py`).
 
 use super::*;
 use crate::bus::InterfaceAsync;
@@ -25,8 +25,12 @@ where
     I2C: I2c,
     D: DelayNs,
 {
-    /// Initialize the driver: verify chip ID, soft-reset, read calibration
-    /// coefficients. Takes ~10 ms (the post-reset start-up time).
+    /// Initialize the driver for the chip at 7-bit I2C address `addr`: the
+    /// chip-ID check and soft reset of every constructor (see the [crate
+    /// docs](crate)), then the calibration read. Waits 10 ms.
+    ///
+    /// Returns [`Error::InvalidCalibration`] if the calibration read back is
+    /// implausible.
     pub async fn new_async(
         i2c: I2C,
         mut delay: D,
@@ -77,14 +81,18 @@ where
     }
 
     /// Take a single temperature measurement, in °C, without the pressure
-    /// conversion: one temperature command, its ~5 ms conversion, and the
-    /// 2-byte result.
+    /// conversion. Waits 5 ms.
+    ///
+    /// Returns [`Error::InvalidSample`] if the sample can't be compensated.
     pub async fn read_temperature_async(&mut self) -> Result<f32, Error<I2C::Error>> {
         let ut = self.read_ut_async().await?;
         compensate_temp(&self.calib, ut).ok_or(Error::InvalidSample)
     }
 
-    /// Take a single temperature + pressure measurement.
+    /// Take a single temperature + pressure measurement at the driver's
+    /// [`OversampleSetting`].
+    ///
+    /// Returns [`Error::InvalidSample`] if the sample can't be compensated.
     pub async fn read_async(&mut self) -> Result<Measurement, Error<I2C::Error>> {
         let ut = self.read_ut_async().await?;
 
@@ -102,13 +110,9 @@ where
     }
 }
 
-/// Maps [`SampleSettings`] presets to BMP180 oversampling settings.
-///
-/// Unlike the other parts, the BMP180 carries its oversampling as driver state
-/// ([`Bmp180::set_oversample`]) rather than a per-read register field, so this
-/// sets that state before taking the reading, and leaves it set: later
-/// [`read_async`](Bmp180::read_async) calls use the preset's oversampling
-/// until `set_oversample` changes it again.
+/// Maps [`SampleSettings`] presets to BMP180 oversampling settings, and
+/// leaves the preset's setting in place for later reads (see the [module
+/// docs](crate::bmp180)).
 impl<I2C, D> GetMeasurementAsync for Bmp180<I2C, D>
 where
     I2C: I2c,

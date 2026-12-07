@@ -112,8 +112,8 @@ fn new<B: Make>(m: &Mock, mode: Mode) -> Result<Dev<B>, Error<MockError>> {
     B::new(m, mode)
 }
 
-/// A chip that answers the constructor and reports data ready, the driver
-/// built on it, and the log drained.
+/// Returns a chip that answers the constructor and reports no conversion
+/// running, and the driver built on it, with the log drained.
 fn setup<B: Make>(mode: Mode) -> (Mock, Dev<B>) {
     let m = Mock::new(ADDR);
     m.script(REG_ID, [[CHIP_ID]]);
@@ -212,7 +212,7 @@ fn forced<B: Make>(
     )
 }
 
-/// The full `read_forced` trace with no wait for `measuring`: Sleep,
+/// Returns the full `read_forced` trace with no wait for `measuring`: Sleep,
 /// `config`, then the forced `ctrl_meas`.
 fn forced_full(config: u8, ctrl_meas: u8) -> Vec<Event> {
     vec![
@@ -349,8 +349,8 @@ fn start_normal<B: Make>(mode: Mode) {
     );
 }
 
-/// The mode a [`Dev<B>`] in Normal mode was started with, for the
-/// reconfiguration tests: t_sb 250 ms, T ×2, P ×16, filter ×16.
+/// Starts Normal mode with t_sb 250 ms, T ×2, P ×16, filter ×16, for the
+/// reconfiguration tests, and drains the log.
 fn start_normal_default<B: Make>(m: &Mock, dev: &mut Dev<B>, mode: Mode) {
     let (sb, p, t, iir) = (StandbyTime::Ms250, OsrP::X16, OsrT::X2, IirFilter::Coeff16);
     let r = dispatch!(
@@ -492,10 +492,10 @@ fn get_measurement_presets<B: Make>(mode: Mode) {
     }
 }
 
-/// The constructor over SPI, in raw bytes (BST-BMP280-DS001 §5.3): every
-/// register is at `0x80` or above, so a read sends the address as it is and a
-/// write clears bit 7; no dummy byte. CSB going low selects SPI at once, so
-/// nothing comes before the chip ID read.
+/// The constructor over SPI, in raw bytes (BST-BMP280-DS001 §5.3): a read
+/// sends the register address as it is (every one is `0x80` or above), a
+/// write clears bit 7, and no dummy byte follows. Nothing comes before the
+/// chip ID read: CSB going low selects SPI at once.
 fn new_spi_wire(mode: Mode) {
     let m = Mock::new(ADDR);
     m.script(REG_ID, [[CHIP_ID]]);

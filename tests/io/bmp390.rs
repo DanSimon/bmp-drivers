@@ -1,7 +1,6 @@
-//! BMP390 sequence tests, including the INT pin reads, and an end-to-end
-//! compensation vector. Registers and
-//! bytes are from the BMP390 datasheet (BST-BMP390-DS002, section 5 register
-//! map), not the driver's constants.
+//! BMP390 I/O sequence tests. Registers and bytes are from the BMP390
+//! datasheet (BST-BMP390-DS002, section 5 register map), not the driver's
+//! constants.
 
 use bmp_drivers::bmp390::{
     Bmp390, FIFO_MAX_FRAMES, FifoConfig, FifoMode, FifoStatus, FifoSubsampling, IirFilter,
@@ -120,8 +119,7 @@ impl Make for SpiBus {
     }
 }
 
-/// Made-up but realistic trim registers, every coefficient non-zero (no
-/// public BMP390 register dump was found):
+/// Made-up but realistic trim registers, every coefficient non-zero:
 ///
 /// | par | raw    | par | raw    | par | raw   |
 /// |-----|--------|-----|--------|-----|-------|
@@ -176,14 +174,13 @@ fn sleep_and_configure(osr: u8, config: u8) -> [Event; 3] {
     ]
 }
 
-/// What a successful constructor does: wait out power-up, identify the chip,
-/// reset it, wait out the start-up time, read the trim registers.
+/// Returns the trace of a successful constructor.
 fn new_events() -> [Event; 5] {
     [
         delay_ms(10), // power-up
         read(REG_CHIP_ID, 1),
         write(REG_CMD, &[SOFT_RESET]),
-        delay_ms(5), // start-up time (2 ms) after the reset, with margin
+        delay_ms(5), // start-up time after the reset
         read(REG_NVM_PAR, 21),
     ]
 }
@@ -524,9 +521,9 @@ fn get_measurement_presets<B: Make>(mode: Mode) {
     }
 }
 
-/// The constructor over SPI, in raw bytes (BST-BMP390-DS002 §5.3): a read
-/// sets bit 7 and is followed by one dummy byte before the data; a write
-/// sends the address as it is. CSB going low selects SPI at once.
+/// The constructor over SPI sends the datasheet's wire bytes
+/// (BST-BMP390-DS002 §5.3): a read sets bit 7 and gets one dummy byte before
+/// the data, a write sends the address as it is.
 fn new_spi_wire(mode: Mode) {
     let m = Mock::new(ADDR);
     m.script(REG_CHIP_ID, [[CHIP_ID]]);
@@ -637,9 +634,7 @@ fn read_temperature_timeout<B: Make>(mode: Mode) {
     assert_eq!(m.take(), expected);
 }
 
-// ---------------------------------------------------------------------------
 // FIFO
-// ---------------------------------------------------------------------------
 
 /// Runs `start_fifo` through the mode under test.
 fn start_fifo_call<B: Make>(
@@ -665,11 +660,9 @@ fn start_fifo_12_5hz<B: Make>(mode: Mode, dev: &mut Dev<B>) -> Result<(), Error<
     start_fifo_call(mode, dev, Odr::Hz12_5, OsrP::X16, IirFilter::Off, fifo)
 }
 
-/// The `start_fifo` trace up to and including its final `ERR_REG` read, for
-/// the first FIFO start after construction with no interrupt set and no
-/// watermark: `start_normal`'s, with `INT_CTRL` latching the FIFO flags, and
-/// the FIFO configuration, a flush and a discarded `INT_STATUS` read before
-/// normal mode is entered.
+/// Returns the `start_fifo` trace up to and including its final `ERR_REG`
+/// read, for the first FIFO start after construction with no interrupt set
+/// and no watermark.
 fn start_fifo_trace(osr: u8, config: u8, odr: u8, fifo_2: u8, fifo_1: u8) -> Vec<Event> {
     let int_ctrl = Some(INT_CTRL_FIFO_NO_PIN);
     start_fifo_trace_with(int_ctrl, [0x00, 0x00], osr, config, odr, fifo_2, fifo_1)
@@ -848,9 +841,9 @@ fn fifo_flag_after_soft_reset_and_sleep<B: Make>(mode: Mode) {
     );
 }
 
-/// A second `start_fifo` rewrites `FIFO_CONFIG_1` itself and flushes again:
-/// no separate switch-off.
-/// `INT_CTRL` is not rewritten either: the chip holds the value.
+/// A second `start_fifo` rewrites `FIFO_CONFIG_1` itself and flushes again,
+/// with no separate switch-off, and leaves `INT_CTRL` alone: the chip holds
+/// the value.
 fn start_fifo_twice<B: Make>(mode: Mode) {
     let (m, mut dev) = setup::<B>(mode);
     assert!(start_fifo_12_5hz(mode, &mut dev).is_ok());
@@ -995,10 +988,8 @@ fn read_fifo_bus_error<B: Make>(mode: Mode) {
     assert!(matches!(r, Err(Error::Bus(MockError))), "{r:?}");
 }
 
-// ---------------------------------------------------------------------------
 // INT pin (BST-BMP390-DS002 §3.7 and §4.3: INT_STATUS 0x11, FIFO_WTM_0/1
 // 0x15/0x16 in bytes, INT_CTRL 0x19)
-// ---------------------------------------------------------------------------
 
 /// `INT_CTRL` for the default setting in normal mode: `drdy_en`,
 /// `int_latch`, `int_level` (push-pull, active high).
@@ -1244,9 +1235,9 @@ fn start_fifo_watermark_too_high<B: Make>(mode: Mode) {
     );
 }
 
-/// The pin goes active after two checks: `INT_STATUS` (which releases it),
-/// then the sample, compensated to the reference vector. No bus traffic
-/// while waiting.
+/// Once the pin goes active the call reads `INT_STATUS`, then the sample,
+/// which compensates to the reference vector; there is no bus traffic while
+/// it waits.
 fn read_normal_irq_pin_active<B: Make>(mode: Mode) {
     let (m, mut dev) = armed::<B>(mode, IntConfig::default());
     m.script_pin([false, false, true]);

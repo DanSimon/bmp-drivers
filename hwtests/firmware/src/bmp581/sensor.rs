@@ -1,5 +1,5 @@
-//! The BMP581 driver on its bus, calling the blocking or the async API by
-//! the mode `M`, so the comprehensive areas are written once.
+//! Wraps the BMP581 driver so each call takes the blocking or the `_async`
+//! method by the mode `M` (see `mode.rs`).
 
 use crate::mode::{Mode, either};
 use bmp_drivers::Measurement;
@@ -20,7 +20,7 @@ pub struct Sensor<'d, M> {
 }
 
 impl<'d, M: Mode> Sensor<'d, M> {
-    /// `new` / `new_async` at `addr` on `bus`.
+    /// Builds the driver with `new` or `new_async` at `addr` on `bus`.
     pub async fn new(bus: Twim<'d>, addr: u8) -> Result<Self, Error> {
         let drv = either!(
             M,
@@ -49,8 +49,8 @@ impl<'d, M: Mode> Sensor<'d, M> {
         )
     }
 
-    /// `GetMeasurement` / `GetMeasurementAsync`, through a function generic
-    /// over the trait.
+    /// Reads through `GetMeasurement` or `GetMeasurementAsync`, from a
+    /// function generic over the trait.
     pub async fn get_measurement(
         &mut self,
         settings: SampleSettings,
@@ -134,7 +134,7 @@ impl<'d, M: Mode> Sensor<'d, M> {
         either!(M, self.drv.soft_reset(), self.drv.soft_reset_async())
     }
 
-    /// The bus back, for another driver.
+    /// Returns the bus, for another driver.
     pub fn release(self) -> Twim<'d> {
         self.drv.release().0
     }

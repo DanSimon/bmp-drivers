@@ -45,8 +45,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// The datasheet example's trim values `dig_T1` … `dig_P9`, as the 24
-/// little-endian bytes from register `0x88`.
+/// Returns the datasheet example's trim values `dig_T1` … `dig_P9`, as the
+/// 24 little-endian bytes from register `0x88`.
 fn calibration() -> [u8; 24] {
     let words: [i32; 12] = [
         27504, 26435, -1000, 36477, -10685, 3024, 2855, 140, -7, 15500, -14600, 6000,

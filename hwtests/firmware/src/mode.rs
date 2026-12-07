@@ -6,8 +6,8 @@ use embassy_time::{Duration, Timer};
 
 /// Which of the driver's two APIs a case drives.
 pub trait Mode {
-    /// The blocking methods (`read_forced`), else the async ones
-    /// (`read_forced_async`).
+    /// Whether a case calls the blocking methods (`read_forced`) rather than
+    /// the async ones (`read_forced_async`).
     const BLOCKING: bool;
 }
 
@@ -34,7 +34,7 @@ pub async fn pause<M: Mode>(d: Duration) {
     }
 }
 
-/// `$blocking` when the mode `$m` is blocking, else `$async`, awaited.
+/// Evaluates `$blocking` when the mode `$m` is blocking, else awaits `$async`.
 macro_rules! either {
     ($m:ty, $blocking:expr, $async:expr) => {
         if <$m as $crate::mode::Mode>::BLOCKING {
@@ -46,8 +46,9 @@ macro_rules! either {
 }
 pub(crate) use either;
 
-/// An area's cases (`<model>::<area>::<case>_blocking` and `…_async`): each
-/// runs `$body::<Mode>(&mut peripherals)` from a fresh start of the board.
+/// Defines an area's cases (`<model>::<area>::<case>_blocking` and `…_async`),
+/// each running `$body::<Mode>(&mut peripherals)` from a fresh start of the
+/// board.
 macro_rules! area {
     ($(#[$doc:meta])* $area:ident: $blocking:ident, $async:ident => $($body:ident)::+) => {
         $(#[$doc])*

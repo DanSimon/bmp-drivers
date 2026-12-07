@@ -34,9 +34,9 @@ const FASTEST_MAX_MS: u64 = 20;
 const SLOWEST_MIN_MS: u64 = 40;
 
 /// Every oversampling pair reads within tolerance of the best one; the same
-/// settings again (the cached path, which only starts the conversion) read
-/// the same; a change of settings takes effect, as the chip's own
-/// conversion time shows; the IIR filter in forced mode reads the same.
+/// settings again (the cached path) read the same; a change of settings takes
+/// effect, as the chip's own conversion time shows; the IIR filter in forced
+/// mode reads the same.
 pub async fn every_osr<M: Mode>(p: &mut Peripherals) {
     let mut buf = [0u8; 16];
     let mut s = ok("new", Sensor::<M>::new(bus(p, &mut buf), ADDR).await);
@@ -82,8 +82,7 @@ pub async fn every_osr<M: Mode>(p: &mut Peripherals) {
     }
 }
 
-/// Each preset's time in `DelayNs`, from `generic::SampleSettings`'s table
-/// (the datasheet's maximum conversion time, rounded up to a ms).
+/// Each preset's time in `DelayNs`, from `generic::SampleSettings`'s table.
 const PRESETS: [(SampleSettings, u64); 4] = [
     (SampleSettings::Fast, 7),
     (SampleSettings::Balanced, 14),
@@ -94,9 +93,9 @@ const PRESETS: [(SampleSettings, u64); 4] = [
 /// The least a read waits: the driver's 2 ms before its first poll.
 const PRESET_MIN_MS: u64 = 2;
 
-/// What a read may take beyond its table time: a poll of `measuring` (a
-/// two-byte write and a one-byte read at 100 kHz, about 0.5 ms) every 1 ms
-/// wait, and the configuration writes and the data read.
+/// Returns the longest a read may take: `table_ms`, plus a poll of
+/// `measuring` (a two-byte write and a one-byte read at 100 kHz, about
+/// 0.5 ms) per 1 ms wait, plus the configuration writes and the data read.
 fn preset_max_ms(table_ms: u64) -> u64 {
     table_ms + table_ms / 2 + 5
 }
@@ -172,10 +171,9 @@ const NORMAL_EVERY: Duration = Duration::from_millis(100);
 /// `read_normal`'s timeout: the longest conversion of these settings.
 const NORMAL_TIMEOUT_MS: u32 = 20;
 
-/// `start_normal` with a standby time and the IIR filter, then
-/// `read_normal` every 100 ms for 2 s: every sample is plausible, and they
-/// change (the BMP280 has no data-ready flag, so a rate can't be counted).
-/// Then back to forced reads.
+/// Normal mode with a standby time and the IIR filter gives plausible samples
+/// that change (the BMP280 has no data-ready flag, so a rate can't be
+/// counted); forced reads work again after.
 pub async fn changes<M: Mode>(p: &mut Peripherals) {
     let mut buf = [0u8; 16];
     let mut s = ok("new", Sensor::<M>::new(bus(p, &mut buf), ADDR).await);

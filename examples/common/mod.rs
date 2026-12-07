@@ -32,8 +32,8 @@ pub struct Sim {
 }
 
 impl Sim {
-    /// A chip with the given `(register, bytes)` contents, every other
-    /// register 0.
+    /// Returns a chip with the given `(register, bytes)` contents, every
+    /// other register 0.
     pub fn new(contents: &[(u8, &[u8])]) -> Self {
         let mut regs = [0u8; 128];
         for (reg, bytes) in contents {
@@ -72,8 +72,8 @@ impl Sim {
         (self.on_write)(&mut self.regs, reg, val);
     }
 
-    /// One I2C transaction: a write of `[reg, data…]` stores the data from
-    /// `reg` on; a write of `[reg]` then a read reads from `reg`.
+    /// Handles one I2C transaction: a write of `[reg, data…]` stores the data
+    /// from `reg` on; a write of `[reg]` then a read reads from `reg`.
     fn i2c_transaction(&mut self, ops: &mut [i2c::Operation<'_>]) {
         let mut reg = 0;
         for op in ops {
@@ -89,8 +89,8 @@ impl Sim {
         }
     }
 
-    /// One SPI transaction: a control byte with bit 7 set, then the dummy
-    /// bytes, then the read; or `[reg, val]` pairs with bit 7 clear.
+    /// Handles one SPI transaction: a control byte with bit 7 set, then the
+    /// dummy bytes, then the read; or `[reg, val]` pairs with bit 7 clear.
     fn spi_transaction(&mut self, ops: &mut [spi::Operation<'_, u8>]) {
         let mut read_reg = None;
         for op in ops {
@@ -163,7 +163,7 @@ impl embedded_hal_async::spi::SpiDevice for Sim {
 pub struct SimDelay(Rc<Cell<u64>>);
 
 impl SimDelay {
-    /// The time asked for since the last call, in ms.
+    /// Returns the time asked for since the last call, in ms.
     pub fn lap_ms(&self) -> f64 {
         self.0.take() as f64 / 1e6
     }

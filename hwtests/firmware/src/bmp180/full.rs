@@ -11,8 +11,8 @@ use bmp_drivers::generic::SampleSettings;
 use embassy_nrf::Peripherals;
 use embassy_time::Instant;
 
-/// Each setting, with what a `read` waits at it (the module's `# Timing`:
-/// 5 ms for the temperature, then the pressure conversion's maximum).
+/// Each setting, with what a `read` waits at it (the module's `# Timing`
+/// table).
 const SETTINGS: [(OversampleSetting, u64); 4] = [
     (OversampleSetting::UltraLowPower, 10),
     (OversampleSetting::Standard, 13),

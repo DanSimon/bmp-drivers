@@ -54,8 +54,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-/// The datasheet example's `AC1` … `MD`, as the 22 big-endian bytes from
-/// register `0xAA`.
+/// Returns the datasheet example's `AC1` … `MD`, as the 22 big-endian bytes
+/// from register `0xAA`.
 fn calibration() -> [u8; 22] {
     let words: [i32; 11] = [
         408, -72, -14383, 32741, 32757, 23153, 6190, 4, -32768, -8711, 2868,

@@ -1,6 +1,6 @@
-//! BMP581 sequence tests, including FIFO draining and the INT pin reads. Registers and bytes are
-//! from the BMP581 datasheet (BST-BMP581-DS004, section 7 register map), not
-//! the driver's constants.
+//! BMP581 I/O sequence tests. Registers and bytes are from the BMP581
+//! datasheet (BST-BMP581-DS004, section 7 register map), not the driver's
+//! constants.
 
 use bmp_drivers::bmp581::{
     Bmp581, FIFO_MAX_FRAMES, FifoConfig, FifoDecimation, FifoMode, FifoStatus, IirFilter,
@@ -132,7 +132,7 @@ fn new<B: Make>(m: &Mock, mode: Mode) -> Result<Dev<B>, Error<MockError>> {
     B::new(m, mode)
 }
 
-/// A mock whose chip answers the constructor successfully.
+/// Returns a mock whose chip answers the constructor successfully.
 fn chip() -> Mock {
     let m = Mock::new(ADDR);
     m.script(REG_CHIP_ID, [[CHIP_ID]]);
@@ -143,8 +143,8 @@ fn chip() -> Mock {
     m
 }
 
-/// A chip that answers the constructor and reports data ready, the driver
-/// built on it, and the log drained.
+/// Returns a chip that answers the constructor and reports data ready, and
+/// the driver built on it, with the log drained.
 fn setup<B: Make>(mode: Mode) -> (Mock, Dev<B>) {
     let m = chip();
     let dev = new::<B>(&m, mode).unwrap();
@@ -152,12 +152,13 @@ fn setup<B: Make>(mode: Mode) -> (Mock, Dev<B>) {
     (m, dev)
 }
 
-/// What `sleep` does: standby, then 3 ms.
+/// Returns what `sleep` does: standby, then 3 ms.
 fn sleep_events() -> [Event; 2] {
     [write(REG_ODR_CONFIG, &[ODR_STANDBY]), delay_ms(3)]
 }
 
-/// `sleep`, then the OSR / DSP config / IIR / interrupt-source writes.
+/// Returns `sleep`, then the OSR / DSP config / IIR / interrupt-source
+/// writes.
 fn sleep_and_configure(osr: u8, dsp: u8, iir: u8) -> Vec<Event> {
     let mut ev = sleep_events().to_vec();
     ev.extend([
@@ -169,7 +170,7 @@ fn sleep_and_configure(osr: u8, dsp: u8, iir: u8) -> Vec<Event> {
     ev
 }
 
-/// `sleep`, then the OSR / DSP config / IIR writes and the FIFO-mode
+/// Returns `sleep`, then the OSR / DSP config / IIR writes and the FIFO-mode
 /// interrupt sources `src`, after the discarded `INT_STATUS` read that drops
 /// flags from before the start.
 fn sleep_and_configure_fifo(osr: u8, dsp: u8, iir: u8, src: u8) -> Vec<Event> {
@@ -188,9 +189,9 @@ fn sleep_and_configure_fifo(osr: u8, dsp: u8, iir: u8, src: u8) -> Vec<Event> {
 /// data-ready and FIFO full.
 const SRC_FIFO_NO_PIN: u8 = 0b0000_0011;
 
-/// `sleep`, then the configuration with the datasheet's out-of-range example
-/// (97 150 Pa ± 50 Pa, count limit 1): the OOR registers after `DSP_IIR`,
-/// and both status sources enabled.
+/// Returns `sleep`, then the configuration with the datasheet's out-of-range
+/// example (97 150 Pa ± 50 Pa, count limit 1): the OOR registers after
+/// `DSP_IIR`, and both status sources enabled.
 fn sleep_and_configure_oor(osr: u8, dsp: u8, iir: u8) -> Vec<Event> {
     let mut ev = sleep_events().to_vec();
     ev.extend([
@@ -206,10 +207,8 @@ fn sleep_and_configure_oor(osr: u8, dsp: u8, iir: u8) -> Vec<Event> {
     ev
 }
 
-/// What a successful constructor does: wait out power-up, identify the chip,
-/// reset it, check the NVM status, clear the reset flag. Over SPI it also
-/// re-selects SPI after the reset (§5.1: a reset returns the chip to I2C/I3C
-/// mode, and the first SPI access only switches it).
+/// Returns what a successful constructor does; over SPI that includes the
+/// read that re-selects SPI after the reset (§5.1).
 fn new_events() -> Vec<Event> {
     let mut ev = vec![
         delay_ms(20),         // power-up
@@ -315,19 +314,18 @@ fn forced<B: Make>(mode: Mode, dev: &mut Dev<B>, p: OsrP) -> Result<Measurement,
     forced_pt(mode, dev, p, OsrT::X1)
 }
 
-/// `read_forced` at P ×1, T ×1 without the standby and configuration: the
-/// forced write, the 3 ms wait ((1.0 + 1.0) ms + 5 %), one data-ready check
-/// and the data.
+/// Returns a `read_forced` at P ×1, T ×1 that only triggers, with data
+/// ready at once.
 fn forced_x1_trigger() -> [Event; 4] {
     [
         write(REG_ODR_CONFIG, &[0b0_00000_10]), // forced
-        delay_ms(3),
+        delay_ms(3),                            // (1.0 + 1.0) ms + 5 %
         read(REG_INT_STATUS, 1),
         read(REG_TEMP_DATA_XLSB, 6),
     ]
 }
 
-/// The full `read_forced` trace at P ×1, T ×1, data ready at once.
+/// Returns the full `read_forced` trace at P ×1, T ×1, data ready at once.
 fn forced_x1_full() -> Vec<Event> {
     let mut expected = sleep_and_configure(0b0_1_000_000, DSP_UNFILTERED, 0x00);
     expected.extend(forced_x1_trigger());
@@ -412,8 +410,8 @@ fn read_forced_after_other_modes_rewrites_config<B: Make>(mode: Mode) {
     assert_eq!(m.take(), forced_x1_full(), "after deep_standby");
 }
 
-/// `trace`, a sequence that starts with `sleep`, with the `FIFO_SEL = 0`
-/// write (FIFO off) right after the standby wait.
+/// Returns `trace`, which starts with `sleep`, with the `FIFO_SEL = 0`
+/// write (FIFO off) inserted after the standby wait.
 fn fifo_off(trace: Vec<Event>) -> Vec<Event> {
     let mut ev = sleep_events().to_vec();
     assert_eq!(trace[..2], ev[..], "trace starts with sleep");
@@ -461,7 +459,7 @@ fn start_fifo_call<B: Make>(
     )
 }
 
-/// The trace of `start_normal_25hz`, ending with the `OSR_EFF` read.
+/// Returns the trace of `start_normal_25hz`, ending with the `OSR_EFF` read.
 fn start_normal_25hz_trace() -> Vec<Event> {
     // P ×32; IIR coef 31, filtered pressure read out.
     let mut expected = sleep_and_configure(0b0_1_101_000, DSP_FILTERED_P, 0b00_101_000);
@@ -626,7 +624,7 @@ fn start_fifo_trace<B: Make>(
     m.take()
 }
 
-/// The `start_fifo` trace for 10 Hz, P ×4, IIR off, streaming, ×4
+/// Returns the `start_fifo` trace for 10 Hz, P ×4, IIR off, streaming, ×4
 /// decimation, ending with the `OSR_EFF` read.
 fn start_fifo_streaming_trace() -> Vec<Event> {
     // P ×4; IIR off
@@ -741,7 +739,8 @@ fn read_fifo<B: Make>(mode: Mode, dev: &mut Dev<B>, out: &mut [Measurement]) -> 
     dispatch!(mode, dev.read_fifo(out), dev.read_fifo_async(out)).unwrap()
 }
 
-/// `frames` back to back, as one burst read of `FIFO_DATA` returns them.
+/// Returns `frames` back to back, as one burst read of `FIFO_DATA` returns
+/// them.
 fn burst(frames: &[[u8; 6]]) -> Vec<u8> {
     frames.concat()
 }
@@ -859,9 +858,8 @@ fn temperature<B: Make>(mode: Mode, dev: &mut Dev<B>, t: OsrT) -> Result<f32, Er
 /// The 3 temperature bytes of `frame(21, _)`: 21 °C.
 const TEMP_21C: [u8; 3] = [0x00, 0x00, 0x15];
 
-/// The `read_temperature` trace up to the conversion wait: standby, FIFO off,
-/// pressure off with `osr_t` in `OSR_CONFIG` bits 2:0, IIR off, the forced
-/// trigger.
+/// Returns the `read_temperature` trace up to the conversion wait of
+/// `wait_ms`, with `OSR_CONFIG` = `osr`.
 fn temperature_start(osr: u8, wait_ms: u32) -> Vec<Event> {
     let mut expected = fifo_off(sleep_and_configure(osr, DSP_UNFILTERED, 0x00));
     expected.extend([write(REG_ODR_CONFIG, &[0b0_00000_10]), delay_ms(wait_ms)]);
@@ -933,10 +931,10 @@ fn read_temperature_timeout<B: Make>(mode: Mode) {
     assert_eq!(m.take(), expected);
 }
 
-/// The constructor over SPI, in raw bytes (BST-BMP581-DS004 §5.5; interface selection §5.1): a read
-/// sets bit 7, with no dummy byte; a write sends the address as it is. The
-/// chip starts in I2C/I3C mode after power-up and after the soft reset, so a
-/// discarded `CHIP_ID` read selects SPI each time.
+/// The constructor over SPI, in raw bytes (BST-BMP581-DS004 §5.5): a read
+/// sets bit 7 with no dummy byte, a write sends the address as it is, and a
+/// discarded `CHIP_ID` read selects SPI after power-up and after the reset
+/// (§5.1).
 fn new_spi_wire(mode: Mode) {
     let m = chip();
     assert!(new::<SpiBus>(&m, mode).is_ok());
@@ -992,8 +990,8 @@ fn read_forced_after_soft_reset<B: Make>(mode: Mode) {
     assert_eq!(m.take(), forced_x1_full());
 }
 
-/// `soft_reset` over SPI, in raw bytes: the reset returns the chip to
-/// I2C/I3C mode (§5.1), so a discarded `CHIP_ID` read re-selects SPI.
+/// `soft_reset` over SPI, in raw bytes, with the discarded `CHIP_ID` read
+/// that re-selects SPI (§5.1).
 fn soft_reset_spi_wire(mode: Mode) {
     let m = chip();
     let mut dev = new::<SpiBus>(&m, mode).unwrap();
@@ -1157,7 +1155,7 @@ fn read_forced_keeps_the_out_of_range_flag<B: Make>(mode: Mode) {
     assert_eq!(m.take(), [read(REG_INT_STATUS, 1)]);
 }
 
-/// A start call drops the bits kept from before: they belong to the old
+/// A start call drops the `INT_STATUS` bits latched under the previous
 /// configuration.
 fn start_normal_clears_kept_flags<B: Make>(mode: Mode) {
     let (m, mut dev) = setup::<B>(mode);
@@ -1175,7 +1173,7 @@ fn start_normal_clears_kept_flags<B: Make>(mode: Mode) {
 }
 
 /// A forced trigger drops a kept data-ready bit, so the poll waits for the
-/// new conversion rather than returning the old sample at once.
+/// new conversion rather than returning the previous sample at once.
 fn forced_trigger_clears_kept_data_ready<B: Make>(mode: Mode) {
     let (m, mut dev) = setup::<B>(mode);
     assert!(forced(mode, &mut dev, OsrP::X1).is_ok());
@@ -1214,10 +1212,7 @@ fn bus_error<B: Make>(mode: Mode) {
     assert!(matches!(r, Err(Error::Bus(MockError))), "{:?}", r.err());
 }
 
-// ---------------------------------------------------------------------------
-// INT pin (BST-BMP581-DS004 §4.7: INT_CONFIG 0x14, INT_SOURCE 0x15,
-// INT_STATUS 0x27; §5.5.4: 1 µs CSB idle after an INT_CONFIG write over SPI)
-// ---------------------------------------------------------------------------
+// INT pin (BST-BMP581-DS004 §4.7; §5.5.4 for the CSB idle time over SPI)
 
 /// `INT_CONFIG`: `pad_int_drv[7:4] int_en[3] int_od[2] int_pol[1]
 /// int_mode[0]`.
@@ -1232,16 +1227,15 @@ const INT_CONFIG_DEFAULT: u8 = 0b0011_1011;
 const FIFO_FULL: u8 = 1 << 1;
 const FIFO_THS: u8 = 1 << 2;
 
-/// Expected `delay_us(us)`.
+/// Returns the expected event for `delay_us(us)`.
 fn delay_us(us: u32) -> Event {
     Event::Delay {
         ns: u64::from(us) * 1_000,
     }
 }
 
-/// The pin-setting change at the end of a configuration write: every source
-/// off, `INT_STATUS` read, `INT_CONFIG` = `config`, over SPI 1 µs of CSB
-/// idle time, then the sources `src`.
+/// Returns the pin-setting change at the end of a configuration write, with
+/// `INT_CONFIG` = `config` and then the sources `src`.
 fn pin_change(config: u8, src: u8) -> Vec<Event> {
     let mut ev = vec![
         write(REG_INT_SOURCE, &[0x00]),
@@ -1255,7 +1249,7 @@ fn pin_change(config: u8, src: u8) -> Vec<Event> {
     ev
 }
 
-/// The `start_normal_25hz` trace with the pin setting `config` written.
+/// Returns the `start_normal_25hz` trace with the pin setting `config` written.
 fn start_normal_25hz_pin_trace(config: u8) -> Vec<Event> {
     let mut ev = sleep_events().to_vec();
     ev.extend([
@@ -1283,8 +1277,8 @@ fn start_fifo_watermark<B: Make>(
     start_fifo_call(mode, dev, Odr::Hz10, OsrP::X4, IirFilter::Off, fifo)
 }
 
-/// The tail of a `start_fifo_watermark` trace after the interrupt sources:
-/// the FIFO registers with threshold `watermark`, then the start.
+/// Returns the tail of a `start_fifo_watermark` trace after the interrupt
+/// sources: the FIFO registers with threshold `watermark`, then the start.
 fn fifo_watermark_tail(watermark: u8) -> [Event; 5] {
     [
         write(REG_FIFO_SEL, &[0b000_000_11]), // no decimation, press + temp
@@ -1295,7 +1289,7 @@ fn fifo_watermark_tail(watermark: u8) -> [Event; 5] {
     ]
 }
 
-/// A driver with `int` set and normal mode started, the log drained.
+/// Returns a driver with `int` set and normal mode started, the log drained.
 fn armed<B: Make>(mode: Mode, int: IntConfig) -> (Mock, Dev<B>) {
     let (m, mut dev) = setup::<B>(mode);
     dev.set_interrupt(Some(int));
@@ -1304,7 +1298,7 @@ fn armed<B: Make>(mode: Mode, int: IntConfig) -> (Mock, Dev<B>) {
     (m, dev)
 }
 
-/// A driver with the default setting and FIFO mode started with
+/// Returns a driver with the default setting and FIFO mode started with
 /// `watermark`, the log drained.
 fn armed_fifo<B: Make>(mode: Mode, watermark: u8) -> (Mock, Dev<B>) {
     let (m, mut dev) = setup::<B>(mode);
@@ -1395,7 +1389,7 @@ fn second_start_keeps_the_pin_setting<B: Make>(mode: Mode) {
 }
 
 /// `set_interrupt(None)` writes the reset value back at the next start; the
-/// start after that is today's trace again.
+/// start after that writes no pin setting.
 fn set_interrupt_none_turns_the_pin_off<B: Make>(mode: Mode) {
     let (m, mut dev) = armed::<B>(mode, IntConfig::default());
     dev.set_interrupt(None);
@@ -1405,8 +1399,8 @@ fn set_interrupt_none_turns_the_pin_off<B: Make>(mode: Mode) {
     assert_eq!(m.take(), start_normal_25hz_trace());
 }
 
-/// `soft_reset` forgets the setting: the next start is today's trace, and
-/// the pin reads refuse.
+/// `soft_reset` forgets the setting: the next start writes no pin setting,
+/// and the pin reads refuse.
 fn soft_reset_forgets_the_interrupt<B: Make>(mode: Mode) {
     let (m, mut dev) = armed::<B>(mode, IntConfig::default());
     assert!(soft_reset_call(mode, &mut dev).is_ok());

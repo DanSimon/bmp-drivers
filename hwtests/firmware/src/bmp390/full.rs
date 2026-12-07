@@ -20,18 +20,16 @@ const BEST: (OsrP, OsrT) = (OsrP::X32, OsrT::X2);
 
 /// How far a reading at any oversampling may be from one at [`BEST`]. The
 /// coarsest setting (×1) resolves 16 bits of pressure, a few Pa, but the
-/// bench's BMP390 also shifts with the setting (2026-12-01): at ×32
-/// pressure its readings fell by about 20 Pa as the temperature
-/// oversampling rose from ×1 to ×32, and its first reading after power-up
-/// sat about 10 Pa above the rest, 29 Pa apart in all. A compensation error
-/// at one setting would be hundreds of Pa off.
+/// tolerance must also cover an offset of ≥30 Pa between settings, which a
+/// BMP390 can show (see hwtests/README.md). A compensation error at one
+/// setting would be hundreds of Pa off.
 const FORCED_PA: f32 = 50.0;
 /// The temperature: self-heating over the case's back-to-back conversions,
 /// and the room.
 const FORCED_C: f32 = 0.5;
 
-/// The driver's forced waits (its `# Timing`: `1018 + 2020·(P + T)` µs,
-/// rounded down, plus 2 ms): 132 ms at ×32 / ×32, 7 ms at ×1 / ×1.
+/// The driver's forced waits at ×32 / ×32 and at ×1 / ×1, from its `# Timing`
+/// table.
 const SLOWEST_MS: u64 = 132;
 const FASTEST_MS: u64 = 7;
 /// What a forced read may take beyond its wait: up to 10 data-ready checks
@@ -167,9 +165,8 @@ const RATE_TOLERANCE: f32 = 0.15;
 /// `read_normal`'s timeout: two sample periods.
 const NORMAL_TIMEOUT_MS: u32 = 40;
 
-/// `start_normal` at 50 Hz with the IIR filter, then `read_normal` back to
-/// back for 2 s: every sample is plausible and they come at the ODR. Then
-/// back to forced reads.
+/// Normal mode with the IIR filter, read back to back, gives plausible samples
+/// at the ODR; forced reads work again after.
 pub async fn rate<M: Mode>(p: &mut Peripherals) {
     let mut buf = [0u8; 16];
     let mut s = ok("new", Sensor::<M>::new(bus(p, &mut buf), ADDR).await);

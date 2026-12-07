@@ -1173,7 +1173,7 @@ fn start_normal_clears_kept_flags<B: Make>(mode: Mode) {
 }
 
 /// A forced trigger drops a kept data-ready bit, so the poll waits for the
-/// new conversion rather than returning the old sample at once.
+/// new conversion rather than returning the previous sample at once.
 fn forced_trigger_clears_kept_data_ready<B: Make>(mode: Mode) {
     let (m, mut dev) = setup::<B>(mode);
     assert!(forced(mode, &mut dev, OsrP::X1).is_ok());

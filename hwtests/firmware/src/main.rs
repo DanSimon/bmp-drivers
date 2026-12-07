@@ -1,9 +1,6 @@
 //! The on-target test firmware: an embedded-test binary whose cases drive
-//! bmp-drivers against the board's real sensors, blocking and async, one
-//! module per model (`<model>::<area>::<case>`), with the smoke areas in the
-//! module and the comprehensive areas' bodies in its `full.rs`. `probe-rs run`
-//! runs the cases one by one, with a reset between them; a board's binary
-//! holds only its own sensors' cases. A fault reports itself (`fault.rs`).
+//! bmp-drivers against the board's real sensors, one module per model. See
+//! hwtests/README.md for how its cases are laid out, run and reported.
 
 #![no_std]
 #![no_main]
@@ -28,9 +25,9 @@ mod bmp581;
 /// debug port open across the resets between cases. On an nRF52 build code
 /// with hardware-and-software APPROTECT (nRF52833 B, nRF52840 F, and later)
 /// the AHB-AP locks at every reset unless `UICR.APPROTECT` is HwDisabled and
-/// the firmware writes `APPROTECT.DISABLE` on each boot. embassy-nrf's init
-/// does the same, but only after the runner has started the case, and ends in
-/// a reset; the first write to `UICR.APPROTECT` only applies at the next reset.
+/// the firmware writes `APPROTECT.DISABLE` on each boot. Not embassy-nrf's
+/// init: it runs after the runner has started the case, and ends in a reset.
+/// The first write to `UICR.APPROTECT` only applies at the next reset.
 #[embedded_test::setup]
 fn setup() {
     #[cfg(any(feature = "nrf52833", feature = "nrf52840"))]

@@ -17,31 +17,29 @@ fn reset<B: Interface, D: DelayNs>(bus: &mut B, delay: &mut D) -> Result<(), Err
 }
 
 impl<I2C: I2c, D: DelayNs> Bmp390<I2cInterface<I2C>, D> {
-    /// Create and initialize the driver over I2C, for the chip at 7-bit
-    /// address `addr`.
+    /// Creates the driver over I2C, for the chip at 7-bit address `addr`.
     ///
-    /// Verifies the chip ID (writing nothing to a device that isn't a BMP390
-    /// or BMP388), issues a soft reset, and reads calibration registers.
+    /// Checks the chip ID and soft-resets the chip as every constructor does
+    /// (see the [crate docs](crate)), then reads the trim registers.
     pub fn new(i2c: I2C, delay: D, addr: u8) -> Result<Self, Error<I2C::Error>> {
         Self::init(I2cInterface::new(i2c, addr), delay)
     }
 }
 
 impl<SPI: SpiDevice, D: DelayNs> Bmp390<SpiInterface<SPI>, D> {
-    /// Create and initialize the driver over 4-wire SPI.
+    /// Creates the driver over 4-wire SPI.
     ///
-    /// Verifies the chip ID (writing nothing to a device that isn't a BMP390
-    /// or BMP388), issues a soft reset, and reads calibration registers.
-    /// `spi` owns chip select. The chip selects SPI the first time CSB goes
-    /// low, and stays in SPI mode until the next power-on reset.
+    /// Checks the chip ID and soft-resets the chip as every constructor does
+    /// (see the [crate docs](crate)), then reads the trim registers. The chip
+    /// selects SPI the first time CSB goes low, and stays in SPI mode until
+    /// the next power-on reset.
     pub fn new_spi(spi: SPI, delay: D) -> Result<Self, Error<SPI::Error>> {
         Self::init(SpiInterface::new(spi, SPI_READ_DUMMY_BYTES), delay)
     }
 }
 
 impl<B: Interface, D: DelayNs> Bmp390<B, D> {
-    /// The constructors' sequence, over a built interface: wait out power-up,
-    /// verify chip ID, soft-reset, read calibration.
+    /// Runs the constructors' sequence over a built interface.
     fn init(mut bus: B, mut delay: D) -> Result<Self, Error<B::Error>> {
         delay.delay_ms(POWERUP_MS);
 
@@ -69,7 +67,7 @@ impl<B: Interface, D: DelayNs> Bmp390<B, D> {
         })
     }
 
-    /// Soft-reset the chip, as the constructor does: every register back to
+    /// Soft-resets the chip, as the constructor does: every register back to
     /// its reset value (sleep mode, FIFO off), then a 5 ms wait.
     ///
     /// The calibration is not read again: it is in NVM, which a reset does
@@ -89,7 +87,7 @@ impl<B: Interface, D: DelayNs> Bmp390<B, D> {
         Ok(())
     }
 
-    /// Put the device into sleep mode (~2 µA).
+    /// Puts the device into sleep mode (~2 µA).
     ///
     /// After [`start_fifo`](Self::start_fifo) this only stops
     /// sampling: the FIFO stays on and its frames stay readable.
@@ -110,8 +108,8 @@ impl<B: Interface, D: DelayNs> Bmp390<B, D> {
 
     /// Writes `OSR`, `CONFIG`, and `INT_CTRL` for the interrupt setting and
     /// the mode (`fifo`: the watermark in FIFO mode, `None` otherwise; see
-    /// `int_ctrl`) when the chip holds another value. Drops the FIFO flags
-    /// kept from before: they belong to the old configuration.
+    /// `int_ctrl`) when the chip holds another value. Drops the kept FIFO
+    /// flags: they belong to the previous configuration.
     fn configure(
         &mut self,
         osr_p: OsrP,
@@ -140,25 +138,21 @@ impl<B: Interface, D: DelayNs> Bmp390<B, D> {
         Ok(())
     }
 
-    /// Single one-shot measurement (Forced mode).
+    /// Takes one forced-mode (one-shot) measurement; the chip goes back to
+    /// sleep on its own.
     ///
-    /// Applies OSR and IIR settings, triggers a conversion, waits for
-    /// data-ready, then returns. The device returns to sleep automatically.
-    ///
-    /// The first call, a call with settings other than the last successful
-    /// one's, and the first call after
-    /// [`start_normal`](Self::start_normal),
+    /// A call that repeats the last successful call's settings only starts
+    /// the conversion, so `CONFIG` is not rewritten and the chip's IIR filter
+    /// state carries over between calls. Any other call puts the chip to
+    /// sleep and writes the configuration first, as does the first call after
+    /// an error, [`start_normal`](Self::start_normal),
     /// [`read_temperature`](Self::read_temperature),
-    /// [`start_fifo`](Self::start_fifo),
-    /// [`soft_reset`](Self::soft_reset),
-    /// [`set_interrupt`](Self::set_interrupt) or an error put the
-    /// chip to sleep and write `OSR` and `CONFIG` before the conversion
-    /// (after `start_fifo`, switching the FIFO off first, and
-    /// `INT_CTRL` when the interrupt setting needs another value).
-    /// Otherwise the chip still holds the settings, and the call only starts
-    /// the conversion (one write instead of four). `CONFIG` is then not
-    /// rewritten, so the chip's IIR filter state is left as it is between
-    /// calls.
+    /// [`start_fifo`](Self::start_fifo) (whose FIFO it switches
+    /// off), [`soft_reset`](Self::soft_reset) or
+    /// [`set_interrupt`](Self::set_interrupt).
+    ///
+    /// [`Error::Timeout`] if data-ready isn't set after the conversion wait
+    /// and its checks (see [Timing](crate::bmp390#timing)).
     pub fn read_forced(
         &mut self,
         osr_p: OsrP,
@@ -194,15 +188,15 @@ impl<B: Interface, D: DelayNs> Bmp390<B, D> {
         Err(Error::Timeout)
     }
 
-    /// Single one-shot temperature measurement, in °C, with the pressure
+    /// Takes one forced temperature measurement, in °C, with the pressure
     /// sensor off (`PWR_CTRL.press_en` clear): faster and lower-power than a
     /// [`read_forced`](Self::read_forced).
     ///
-    /// Puts the chip to sleep and writes `OSR` and `CONFIG` (IIR filter off)
-    /// every time, triggers one forced conversion, waits for `drdy_temp`, then
-    /// reads the 3 temperature bytes. The next `read_forced` writes its
-    /// whole configuration again. If [`start_fifo`](Self::start_fifo)
-    /// left the FIFO on, this switches it off.
+    /// Writes its configuration (IIR filter off) on every call, so the next
+    /// `read_forced` writes its whole configuration again. If
+    /// [`start_fifo`](Self::start_fifo) left the FIFO on, this
+    /// switches it off. [`Error::Timeout`] if `drdy_temp` isn't set after the
+    /// conversion wait and its checks.
     pub fn read_temperature(&mut self, osr_t: OsrT) -> Result<f32, Error<B::Error>> {
         self.forced = None;
         self.sleep_fifo_off()?;
@@ -215,9 +209,8 @@ impl<B: Interface, D: DelayNs> Bmp390<B, D> {
         Ok(self.calib.compensate_temp(parse_temp(&buf)))
     }
 
-    /// Start continuous Normal-mode sampling.
-    ///
-    /// Call `read_normal()` to retrieve each new sample.
+    /// Starts continuous normal-mode sampling, for
+    /// [`read_normal`](Self::read_normal) to read.
     ///
     /// Returns [`Error::InvalidConfig`] when `odr` is too fast for the
     /// oversampling (a conversion at `osr_p` / `osr_t` doesn't fit in the
@@ -228,9 +221,8 @@ impl<B: Interface, D: DelayNs> Bmp390<B, D> {
     ///
     /// If [`start_fifo`](Self::start_fifo) left the FIFO on, this
     /// switches it off. With an interrupt set
-    /// ([`set_interrupt`](Self::set_interrupt)), data-ready drives the INT
-    /// pin, and the call reads `INT_STATUS` once before entering normal mode,
-    /// so a flag from before it can't release
+    /// ([`set_interrupt`](Self::set_interrupt)), the call reads `INT_STATUS`
+    /// once before entering normal mode, so a stale flag can't release
     /// [`read_normal_irq`](Self::read_normal_irq) early.
     pub fn start_normal(
         &mut self,
@@ -242,35 +234,22 @@ impl<B: Interface, D: DelayNs> Bmp390<B, D> {
         self.start(odr, osr_p, osr_t, iir, None)
     }
 
-    /// Start normal-mode sampling into the on-chip FIFO, which batches
+    /// Starts normal-mode sampling into the on-chip FIFO, which batches
     /// pressure + temperature frames for [`read_fifo`](Self::read_fifo).
     ///
     /// This is [`start_normal`](Self::start_normal), with the
-    /// same up-front ODR check and `conf_err` handling, plus these steps
-    /// before normal mode is entered: `FIFO_CONFIG_2` (subsampling, and
-    /// filtered frames when `iir` is on), `FIFO_WTM_0` / `FIFO_WTM_1` (the
-    /// watermark), `FIFO_CONFIG_1` (pressure + temperature frames,
-    /// `fifo.mode`), a FIFO flush and a 2 ms wait, so no frame from before
-    /// this call is left, then one read of `INT_STATUS`, so no flag is.
-    ///
-    /// Each frame is 7 bytes; the chip reports full at 72 frames, after which
-    /// [`FifoMode::Streaming`] overwrites the oldest and
-    /// [`FifoMode::StopOnFull`] drops the newest.
-    ///
-    /// `fifo.watermark` frames (0 for none) raise the watermark flag that
-    /// [`fifo_status`](Self::fifo_status) reports; with an
-    /// interrupt set ([`set_interrupt`](Self::set_interrupt)) the watermark
-    /// and FIFO full drive the INT pin, and data-ready doesn't. A watermark
-    /// above [`FIFO_WATERMARK_MAX`] returns [`Error::InvalidConfig`] with no
-    /// I/O.
+    /// same up-front ODR check and `conf_err` handling, plus the FIFO
+    /// configuration. It flushes the FIFO and reads `INT_STATUS` before
+    /// entering normal mode, so no earlier frame or flag is left. A
+    /// `fifo.watermark` above [`FIFO_WATERMARK_MAX`] also returns
+    /// [`Error::InvalidConfig`] with no I/O.
     ///
     /// The FIFO stays on until the next
     /// [`read_forced`](Self::read_forced),
     /// [`start_normal`](Self::start_normal) or
     /// [`read_temperature`](Self::read_temperature) switches it
     /// off, or [`soft_reset`](Self::soft_reset) resets it;
-    /// `sleep` only stops sampling, and the stored frames stay
-    /// readable.
+    /// [`sleep`](Self::sleep) only stops sampling.
     pub fn start_fifo(
         &mut self,
         odr: Odr,
@@ -282,7 +261,8 @@ impl<B: Interface, D: DelayNs> Bmp390<B, D> {
         self.start(odr, osr_p, osr_t, iir, Some(fifo))
     }
 
-    /// The shared body of `start_normal` (`fifo` `None`) and `start_fifo`.
+    /// Runs the shared body of `start_normal` (`fifo` `None`) and
+    /// `start_fifo`.
     fn start(
         &mut self,
         odr: Odr,
@@ -301,7 +281,7 @@ impl<B: Interface, D: DelayNs> Bmp390<B, D> {
         } else {
             self.sleep_fifo_off()?;
         }
-        // conf_err clears on read: drop a flag left from before this call.
+        // conf_err clears on read: drop a stale flag.
         self.bus.read_reg(REG_ERR)?;
         self.configure(osr_p, osr_t, iir, fifo.map(|f| f.watermark))?;
         self.bus.write_reg(REG_ODR, odr as u8)?;
@@ -309,7 +289,7 @@ impl<B: Interface, D: DelayNs> Bmp390<B, D> {
             self.configure_fifo(fifo, iir)?;
         }
         if fifo.is_some() || self.int.is_some() {
-            // INT_STATUS clears on read: drop flags from before this call.
+            // INT_STATUS clears on read: drop stale flags.
             self.bus.read_reg(REG_INT_STATUS)?;
         }
         self.bus.write_reg(REG_PWR_CTRL, PWR_CTRL_NORMAL)?;
@@ -348,26 +328,21 @@ impl<B: Interface, D: DelayNs> Bmp390<B, D> {
         Ok(fifo_length(&buf))
     }
 
-    /// Number of pressure + temperature frames waiting in the FIFO
-    /// (0..=[`FIFO_MAX_FRAMES`]): the byte count divided by the 7-byte frame
-    /// length. The chip counts complete frames only.
+    /// Returns the number of pressure + temperature frames waiting in the
+    /// FIFO, 0..=[`FIFO_MAX_FRAMES`]. The chip counts complete frames only.
     pub fn fifo_count(&mut self) -> Result<u8, Error<B::Error>> {
         // At most 511 / 7 = 73: always fits.
         Ok((self.fifo_length()? / FIFO_FRAME_LEN) as u8)
     }
 
-    /// Drain buffered frames into `out`, returning how many were written.
+    /// Drains buffered frames into `out`, returning the number of
+    /// measurements written to its front.
     ///
-    /// Reads the FIFO byte count, then reads up to `out.len()` frames' worth
-    /// of bytes (7 each, all the FIFO holds if fewer) from `FIFO_DATA` in one
-    /// burst, as Bosch's reference driver does, and parses them by frame
-    /// header. Each pressure + temperature frame becomes one compensated
-    /// [`Measurement`]; the other frame types (temperature only, pressure
-    /// only, sensor time, configuration change and error) are skipped, and
-    /// parsing stops at an empty frame or an unknown header. The returned
-    /// count is the number
-    /// of measurements written to the front of `out`. An `out` of
-    /// [`FIFO_MAX_FRAMES`] always takes everything.
+    /// Reads up to `out.len()` frames in one burst. Each pressure +
+    /// temperature frame becomes one compensated [`Measurement`]; the other
+    /// frame types are skipped, and parsing stops at an empty frame or an
+    /// unknown header. An `out` of [`FIFO_MAX_FRAMES`] always takes
+    /// everything.
     ///
     /// The chip removes a frame only once it has been read completely, so a
     /// frame cut off at the end of the burst is read again next time: no
@@ -386,15 +361,14 @@ impl<B: Interface, D: DelayNs> Bmp390<B, D> {
         }))
     }
 
-    /// Poll for new data in Normal mode.
+    /// Waits for a new normal-mode sample by polling the data-ready bits, then
+    /// reads it.
     ///
-    /// Waits until both data-ready bits are set or `timeout_ms` elapses.
-    ///
-    /// The data-ready bits are checked at once, then after each 1 ms wait, up
-    /// to `timeout_ms` waits; `read_normal(0)` returns the sample if one
-    /// is ready right now, and [`Error::Timeout`] otherwise. Each check is a
-    /// bus transaction, so the call can take longer than `timeout_ms` by the
-    /// bus time.
+    /// The bits are checked at once, then after each 1 ms wait, up to
+    /// `timeout_ms` waits, so `read_normal(0)` returns a sample only if
+    /// one is ready; [`Error::Timeout`] if none is. Each check is a bus
+    /// transaction, so the call can take longer than `timeout_ms` by the bus
+    /// time.
     pub fn read_normal(&mut self, timeout_ms: u32) -> Result<Measurement, Error<B::Error>> {
         let mut waited = 0;
         loop {
@@ -431,14 +405,14 @@ impl<B: Interface, D: DelayNs> Bmp390<B, D> {
     /// I/O. The pin is waited on at its active level from that setting.
     ///
     /// Once the pin is active, the call reads `INT_STATUS`, which releases
-    /// the pin, then the sample, compensated as every other read is.
-    /// [`Error::Timeout`] if the pin isn't active within `timeout_ms`;
-    /// [`Error::Pin`] if the pin's HAL fails, or if the pin was active but
-    /// the chip flagged no data-ready (a floating, stuck or wrong-polarity
-    /// pin).
+    /// the pin, then the sample. [`Error::Timeout`] if the pin isn't active
+    /// within `timeout_ms`; [`Error::Pin`] if the pin's HAL fails, or if the
+    /// pin was active but the chip flagged no data-ready (a floating, stuck
+    /// or wrong-polarity pin).
     ///
-    /// The future can be dropped while it waits on the pin: no bus
-    /// transaction is in flight then, and the driver's state is unchanged.
+    /// If the call is cancelled while it waits on the pin (its future
+    /// dropped), no bus transaction is in flight and the driver's state is
+    /// unchanged.
     pub fn read_normal_irq<P: embedded_hal::digital::InputPin>(
         &mut self,
         int: &mut P,
@@ -470,8 +444,8 @@ impl<B: Interface, D: DelayNs> Bmp390<B, D> {
     /// active while the FIFO is at or over the level, so if `out` is too
     /// small to take it below, the next call returns at once with more
     /// frames. The call can return 0 (no complete frame in the FIFO), so
-    /// call it in a loop. The future can be dropped while it waits on the
-    /// pin, as with [`read_normal_irq`](Self::read_normal_irq).
+    /// call it in a loop. It can be cancelled while it waits on the pin, as
+    /// [`read_normal_irq`](Self::read_normal_irq) can.
     pub fn read_fifo_irq<P: embedded_hal::digital::InputPin>(
         &mut self,
         int: &mut P,
@@ -485,7 +459,8 @@ impl<B: Interface, D: DelayNs> Bmp390<B, D> {
         Ok(n)
     }
 
-    /// The FIFO watermark and full flags since they were last taken.
+    /// Returns the FIFO watermark and full flags set since they were last
+    /// taken.
     ///
     /// Reads `INT_STATUS` once. A flag stays set on the chip while the
     /// condition holds, so take it after a FIFO read to learn whether the

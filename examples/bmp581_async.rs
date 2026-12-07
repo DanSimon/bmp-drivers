@@ -28,7 +28,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let delay = SimDelay::default();
 
     // I2C. Use the `_async` constructor in an async application: `new()`
-    // would spend its ~22 ms start-up in a blocking delay.
+    // would spend the start-up time in a blocking delay.
     let mut sensor = Bmp581::new_async(chip(), delay.clone(), ADDR_SDO_LOW).await?;
     println!("new_async: waited {} ms", delay.lap_ms());
 

@@ -12,10 +12,11 @@ use bmp_drivers::bmp581::{Bmp581, OsrP, OsrT};
 use embassy_nrf::Peripherals;
 use embassy_time::Delay;
 
-/// The settings the smoke cases read at: the datasheet's standard resolution (pressure ×4, temperature ×1); its one-shot reads are always unfiltered.
+/// The settings the smoke cases read at: the datasheet's standard resolution
+/// (pressure ×4, temperature ×1); its one-shot reads are always unfiltered.
 const SMOKE: (OsrP, OsrT) = (OsrP::X4, OsrT::X1);
 
-/// The constructor finds the chip at the spec's address (chip ID, soft reset).
+/// The constructor finds the chip at the spec's address.
 #[embedded_test::tests]
 mod detect {
     use super::*;

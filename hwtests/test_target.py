@@ -1,6 +1,5 @@
 """The `probe-rs run --format json` parser and the fault report, on output
-captured from probe-rs 0.32 and embedded-test 0.7.3 on the bench (trimmed).
-Needs no rig."""
+captured from probe-rs 0.32 and embedded-test 0.7.3 (trimmed). Needs no rig."""
 
 from .target import Case, fault_report, parse
 
@@ -94,7 +93,8 @@ Error: Application exit
 
 
 def test_fault_report() -> None:
-    """The firmware's line and the backtrace from the faulting frame on."""
+    """The report keeps the firmware's HardFault line and the backtrace from
+    the faulting frame on, dropping the handler's own panic."""
     report = fault_report(ATTACHED).splitlines()
     assert report[0].startswith("[ERROR] HardFault: pc=0x00000f42")
     assert report[1].strip().startswith("Frame 9: HardFault <Cause: Escalated BusFault")
@@ -103,7 +103,8 @@ def test_fault_report() -> None:
 
 
 def test_fault_report_no_handler() -> None:
-    """A chip that reset: no HardFault line, so the tail."""
+    """Output without the firmware's HardFault line reports a reset and the
+    output's tail."""
     attached = (
         "[ERROR] panicked at embedded-test-0.7.3/src/export.rs:62:41\nError: Application exit"
     )

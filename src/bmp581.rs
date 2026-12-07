@@ -15,7 +15,9 @@
 //! next start call writes it, and [`Bmp581::read_normal_irq`] /
 //! [`Bmp581::read_fifo_irq`] then wait on the pin instead of polling the bus.
 //! The driver picks what the pin signals from the mode: data-ready in normal
-//! mode, FIFO full and the watermark in FIFO mode.
+//! mode and for one-shot conversions; FIFO full, and the watermark when it
+//! isn't 0, in FIFO mode; plus out-of-range in both when a window is set
+//! ([`Bmp581::set_out_of_range`]).
 //!
 //! # Timing
 //!
@@ -42,14 +44,12 @@
 //! Over SPI, a write of the INT pin setting adds 1 µs of chip-select idle
 //! time.
 //!
-//! Every wait goes through the delay provider: a blocking call spends it in
-//! `DelayNs`, an `_async` call awaits it. Each register access adds one bus
-//! transaction on top.
+//! Every wait goes through the delay provider (see the [crate docs](crate));
+//! each register access adds one bus transaction on top.
 
 use crate::generic::SampleSettings;
 
-// The methods that touch the bus. `io_async.rs` is the hand-written source;
-// `io_blocking.rs` is generated from it by `tools/unasync.py`.
+// The bus I/O; `io_blocking.rs` is generated, see `tools/unasync.py`.
 #[cfg(feature = "async")]
 mod io_async;
 mod io_blocking;
@@ -57,9 +57,7 @@ mod io_blocking;
 use crate::bus::{I2cInterface, SpiInterface};
 use crate::{Error, Measurement};
 
-// ---------------------------------------------------------------------------
 // Register addresses
-// ---------------------------------------------------------------------------
 
 const REG_CHIP_ID: u8 = 0x01;
 const REG_INT_CONFIG: u8 = 0x14;
@@ -87,7 +85,6 @@ const CHIP_ID_BMP581: u8 = 0x50;
 /// The value a BMP585 reports in `CHIP_ID`.
 const CHIP_ID_BMP585: u8 = 0x51;
 
-/// Whether `id` is the `CHIP_ID` of a chip this driver supports.
 fn is_supported_chip(id: u8) -> bool {
     matches!(id, CHIP_ID_BMP581 | CHIP_ID_BMP585)
 }
@@ -178,19 +175,19 @@ const NORMAL_STARTUP_MS: u32 = 3;
 /// Data-ready checks after a forced conversion's worst-case time, 1 ms apart.
 const FORCED_POLLS: u32 = 10;
 
-/// Whether `STATUS` says the NVM is ready and reported no error.
+/// Returns whether `STATUS` says the NVM is ready and reported no error.
 fn nvm_ok(status: u8) -> bool {
     status & STATUS_NVM_RDY != 0 && status & STATUS_NVM_ERR == 0
 }
 
-/// `INT_SOURCE` for the mode: outside FIFO mode (`fifo` `None`), data-ready.
-/// In FIFO mode (`fifo` the watermark), FIFO full, plus the threshold when
-/// the watermark isn't 0, plus data-ready unless an interrupt is set (`pin`):
-/// with the pin on, it would drown the FIFO interrupts. Out-of-range is added
-/// with `oor`, a window stored.
+/// Returns `INT_SOURCE` for the mode (`fifo`: the watermark in FIFO mode,
+/// `None` otherwise), with an interrupt set (`pin`) and a window stored
+/// (`oor`), enabling what the module docs list for the pin.
 ///
-/// On this chip a source enable also gates its `INT_STATUS` bit, so the FIFO
-/// sources are on in FIFO mode with the pin off too, for `fifo_status`.
+/// FIFO mode with the pin off also enables data-ready; with the pin on it
+/// would drown the FIFO interrupts. A source enable also gates its
+/// `INT_STATUS` bit, so the FIFO sources are on in FIFO mode with the pin off
+/// too, for `fifo_status`.
 fn int_source(oor: bool, fifo: Option<u8>, pin: bool) -> u8 {
     let mut v = match fifo {
         None => INT_SOURCE_DRDY_EN,
@@ -211,9 +208,8 @@ fn int_source(oor: bool, fifo: Option<u8>, pin: bool) -> u8 {
     v
 }
 
-/// `INT_CONFIG` for `int`: the reset value (pin off) for `None`; otherwise
-/// `int_en` with the setting's drive, polarity and mode, `pad_int_drv` kept
-/// at its reset value.
+/// Returns `INT_CONFIG` for `int`: the reset value (pin off) for `None`;
+/// otherwise the pin on with `pad_int_drv` kept at its reset value.
 fn int_config(int: Option<IntConfig>) -> u8 {
     let Some(c) = int else {
         return INT_CONFIG_RESET;
@@ -231,14 +227,11 @@ fn int_config(int: Option<IntConfig>) -> u8 {
     v
 }
 
-/// Whether `OSR_EFF` has `odr_is_valid` set.
 fn odr_is_valid(osr_eff: u8) -> bool {
     osr_eff & OSR_EFF_ODR_IS_VALID != 0
 }
 
-// ---------------------------------------------------------------------------
 // ODR values (bits [6:2] of ODR_CONFIG)
-// ---------------------------------------------------------------------------
 
 /// Output data rate in normal mode: the datasheet's 32 values, each
 /// discriminant the `ODR_CONFIG.odr` field value. Whether a rate fits the
@@ -314,9 +307,7 @@ pub enum Odr {
     Hz0_125 = 0x1F,
 }
 
-// ---------------------------------------------------------------------------
 // Oversampling (OSR_CONFIG: osr_p bits [5:3], osr_t bits [2:0])
-// ---------------------------------------------------------------------------
 
 /// Pressure oversampling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -342,8 +333,8 @@ pub enum OsrP {
 }
 
 impl OsrP {
-    /// Typical pressure conversion time in tenths of a ms (datasheet table
-    /// "Pressure conversion time").
+    /// Returns the typical pressure conversion time in tenths of a ms
+    /// (datasheet table "Pressure conversion time").
     fn conversion_tenths_ms(self) -> u32 {
         match self {
             OsrP::X1 => 10,
@@ -357,9 +348,9 @@ impl OsrP {
         }
     }
 
-    /// Wait after triggering a forced conversion at `self` / `osr_t`, before
-    /// data-ready is first checked: the two conversion times summed, plus
-    /// the datasheet's 5 % tolerance, rounded up to a ms.
+    /// Returns the wait after triggering a forced conversion at `self` /
+    /// `osr_t`, before data-ready is first checked: the two conversion times
+    /// summed, plus the datasheet's 5 % tolerance, rounded up to a ms.
     fn forced_wait_ms(self, osr_t: OsrT) -> u32 {
         with_tolerance_ms(self.conversion_tenths_ms() + osr_t.conversion_tenths_ms())
     }
@@ -389,8 +380,8 @@ pub enum OsrT {
 }
 
 impl OsrT {
-    /// Typical temperature conversion time in tenths of a ms (datasheet table
-    /// "Temperature conversion time").
+    /// Returns the typical temperature conversion time in tenths of a ms
+    /// (datasheet table "Temperature conversion time").
     fn conversion_tenths_ms(self) -> u32 {
         match self {
             OsrT::X1 => 10,
@@ -404,26 +395,22 @@ impl OsrT {
         }
     }
 
-    /// Wait after triggering a temperature-only forced conversion, before
-    /// data-ready is first checked: the temperature conversion time plus 5 %,
-    /// rounded up to a ms.
+    /// Returns the wait after triggering a temperature-only forced
+    /// conversion, before data-ready is first checked: the temperature
+    /// conversion time plus 5 %, rounded up to a ms.
     fn temp_wait_ms(self) -> u32 {
         with_tolerance_ms(self.conversion_tenths_ms())
     }
 }
 
-/// `tenths` of a ms plus 5 %, rounded up to a whole ms.
+/// Returns `tenths` of a ms plus 5 %, rounded up to a whole ms.
 fn with_tolerance_ms(tenths: u32) -> u32 {
     (tenths * 105).div_ceil(1000)
 }
 
-// ---------------------------------------------------------------------------
-// IIR filter coefficient (DSP_IIR: set_iir_p bits [5:3], set_iir_t bits [2:0])
-//
-// Variant numeric value is the register field value (0..=7); the variant
-// *name* reflects the actual coefficient (datasheet table: the same
-// progression as the BMP390, unlike the BMP280's 2, 4, 8, 16).
-// ---------------------------------------------------------------------------
+// IIR filter coefficient (DSP_IIR: set_iir_p bits [5:3], set_iir_t bits [2:0]).
+// Each discriminant is the field value and each name the coefficient (the
+// datasheet's 1, 3, 7 … 127, not the BMP280's 2, 4, 8, 16).
 
 /// IIR filter coefficient, for pressure or temperature (normal and FIFO
 /// modes only).
@@ -454,9 +441,7 @@ pub const ADDR_SDO_LOW: u8 = 0x46;
 /// 7-bit I2C address with the SDO pin tied to VDDIO, `0x47`.
 pub const ADDR_SDO_HIGH: u8 = 0x47;
 
-// ---------------------------------------------------------------------------
 // FIFO configuration
-// ---------------------------------------------------------------------------
 
 /// Behavior when the FIFO fills up (FIFO_CONFIG bit 5, `fifo_mode`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -539,9 +524,7 @@ pub struct FifoStatus {
     pub full: bool,
 }
 
-// ---------------------------------------------------------------------------
 // INT pin configuration (INT_CONFIG)
-// ---------------------------------------------------------------------------
 
 /// Level of the INT pin while an interrupt is active (`INT_CONFIG.int_pol`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -660,8 +643,8 @@ fn parse_fifo(raw: &[u8], out: &mut [Measurement]) -> usize {
     frames.len().min(out.len())
 }
 
-/// `ODR_CONFIG` for deep standby: `deep_dis = 0`, ODR = 1 Hz (below the 5 Hz
-/// the datasheet requires), `pwr_mode` = standby. Also the register's reset value.
+/// `ODR_CONFIG` for deep standby (see `deep_standby`): `deep_dis = 0`, ODR =
+/// 1 Hz, `pwr_mode` = standby. Also the register's reset value.
 const ODR_DEEP_STANDBY: u8 = ((Odr::Hz1 as u8) << 2) | PWR_MODE_STANDBY;
 
 /// `ODR_CONFIG` for (shallow) standby: `deep_dis = 0`, ODR = 240 Hz (the 0
@@ -671,62 +654,61 @@ const ODR_STANDBY: u8 = ((Odr::Hz240 as u8) << 2) | PWR_MODE_STANDBY;
 /// `ODR_CONFIG` that triggers a forced conversion (ODR field unused).
 const ODR_FORCED: u8 = ((Odr::Hz240 as u8) << 2) | PWR_MODE_FORCED;
 
-/// `ODR_CONFIG` for normal mode at `odr`: `deep_dis = 0`, `odr` in bits 6:2.
+/// Returns `ODR_CONFIG` for normal mode at `odr`: `deep_dis = 0`, `odr` in
+/// bits 6:2.
 fn odr_config_normal(odr: Odr) -> u8 {
     ((odr as u8 & 0x1F) << 2) | PWR_MODE_NORMAL
 }
 
-/// `OSR_CONFIG` for a pressure + temperature conversion: `press_en` set,
-/// `osr_p` in bits 5:3, `osr_t` in bits 2:0.
+/// Returns `OSR_CONFIG` for a pressure + temperature conversion: `press_en`
+/// set, `osr_p` in bits 5:3, `osr_t` in bits 2:0.
 fn osr_config(osr_p: OsrP, osr_t: OsrT) -> u8 {
     OSR_PRESS_EN | osr_config_temp_only(osr_t) | ((osr_p as u8 & 0x07) << 3)
 }
 
-/// `OSR_CONFIG` for a temperature-only conversion: `press_en` clear,
+/// Returns `OSR_CONFIG` for a temperature-only conversion: `press_en` clear,
 /// `osr_t` in bits 2:0 (`osr_p` 0, unused).
 fn osr_config_temp_only(osr_t: OsrT) -> u8 {
     osr_t as u8 & 0x07
 }
 
-/// `FIFO_SEL` for combined pressure+temperature frames at `decimation`
+/// Returns `FIFO_SEL` for combined pressure+temperature frames at `decimation`
 /// (`fifo_dec_sel` in bits 4:2).
 fn fifo_sel(decimation: FifoDecimation) -> u8 {
     ((decimation as u8 & 0x07) << 2) | FIFO_FRAME_SEL_PRESS_TEMP
 }
 
-/// The number of frames in a `FIFO_COUNT` value (`fifo_count`, bits 5:0).
+/// Returns the number of frames in a `FIFO_COUNT` value (`fifo_count`,
+/// bits 5:0).
 fn fifo_count_field(reg: u8) -> u8 {
     reg & FIFO_COUNT_MASK
 }
 
-/// How many frames to read in one burst: what the FIFO holds, capped by the
-/// room in the caller's buffer and by the FIFO depth.
+/// Returns how many frames to read in one burst: what the FIFO holds, capped
+/// by the room in the caller's buffer and by the FIFO depth.
 fn fifo_frames_to_read(available: u8, room: usize) -> usize {
     usize::from(available).min(room).min(FIFO_MAX_FRAMES)
 }
 
-/// `FIFO_CONFIG`: `fifo_mode` (bit 5) and `fifo_threshold` (bits 4:0), in
-/// frames.
+/// Returns `FIFO_CONFIG`: `fifo_mode` (bit 5) and `fifo_threshold`
+/// (bits 4:0), in frames.
 fn fifo_config(fifo: FifoConfig) -> u8 {
     ((fifo.mode as u8 & 0x01) << 5) | (fifo.watermark & 0x1F)
 }
 
-/// `DSP_IIR`: `set_iir_p` in bits 5:3, `set_iir_t` in bits 2:0.
+/// Returns `DSP_IIR`: `set_iir_p` in bits 5:3, `set_iir_t` in bits 2:0.
 fn dsp_iir(iir_p: IirFilter, iir_t: IirFilter) -> u8 {
     ((iir_p as u8 & 0x07) << 3) | (iir_t as u8 & 0x07)
 }
 
-/// `DSP_CONFIG` value for the pressure and temperature IIR settings.
+/// Returns `DSP_CONFIG` for the pressure and temperature IIR settings, with
+/// `oor` an out-of-range setting stored.
 ///
-/// `comp_pt_en` (bits 1:0) is always `0b11`, the reset value: writing 0 there
-/// turns compensation off. With a pressure coefficient set, `shdw_sel_iir_p`
-/// (bit 5) and `fifo_sel_iir_p` (bit 6) switch the data registers and the
-/// FIFO to the filtered pressure; with a temperature coefficient set,
-/// `shdw_sel_iir_t` (bit 3) and `fifo_sel_iir_t` (bit 4) do the same for
-/// temperature. At reset all four carry the value from before the filter.
-/// `iir_flush_forced_en` (bit 2) is never set. With `oor` (an out-of-range
-/// setting stored) and a pressure coefficient set, `oor_sel_iir_p` (bit 7)
-/// checks the window against the filtered pressure.
+/// `comp_pt_en` stays at its reset value `0b11`: 0 there turns compensation
+/// off. A channel with a coefficient set reads out filtered values in the
+/// data registers and the FIFO (at reset both take the value from before the
+/// filter), and with a pressure coefficient the out-of-range window is
+/// checked against the filtered pressure. `iir_flush_forced_en` is never set.
 fn dsp_config(iir_p: IirFilter, iir_t: IirFilter, oor: bool) -> u8 {
     const COMP_PT_EN: u8 = 0b11;
     const SHDW_SEL_IIR_T: u8 = 1 << 3;
@@ -747,9 +729,7 @@ fn dsp_config(iir_p: IirFilter, iir_t: IirFilter, oor: bool) -> u8 {
     v
 }
 
-// ---------------------------------------------------------------------------
 // Out-of-range detection (OOR_THR_P_LSB/MSB, OOR_RANGE, OOR_CONFIG)
-// ---------------------------------------------------------------------------
 
 /// How many consecutive pressure samples outside the window it takes to raise
 /// the out-of-range flag (`OOR_CONFIG.cnt_lim`, bits 7:6).
@@ -783,9 +763,9 @@ pub struct OutOfRange {
 }
 
 impl OutOfRange {
-    /// The window `reference_pa ± range_pa`, flagged after `count_limit`
-    /// consecutive samples outside it; `None` if `reference_pa` is above
-    /// 131 071 (the register holds 17 bits).
+    /// Returns the window `reference_pa ± range_pa`, flagged after
+    /// `count_limit` consecutive samples outside it, or `None` if
+    /// `reference_pa` is above 131 071 (the register holds 17 bits).
     pub const fn new(reference_pa: u32, range_pa: u8, count_limit: OorCountLimit) -> Option<Self> {
         if reference_pa > OOR_REFERENCE_MAX_PA {
             return None;
@@ -797,8 +777,9 @@ impl OutOfRange {
         })
     }
 
-    /// `OOR_THR_P_LSB`, `OOR_THR_P_MSB`, `OOR_RANGE` and `OOR_CONFIG` (count
-    /// limit in bits 7:6, reference bit 16 in bit 0), in register order.
+    /// Returns `OOR_THR_P_LSB`, `OOR_THR_P_MSB`, `OOR_RANGE` and `OOR_CONFIG`
+    /// (count limit in bits 7:6, reference bit 16 in bit 0), in register
+    /// order.
     fn registers(&self) -> [u8; 4] {
         let [lsb, msb, bit16, _] = self.reference_pa.to_le_bytes();
         [
@@ -810,10 +791,9 @@ impl OutOfRange {
     }
 }
 
-/// Pressure and temperature oversampling for each [`SampleSettings`] preset.
-/// `UltraHighRes` pairs P ×128 with T ×8, as the datasheet recommends.
-/// Presets never set the IIR filter, since one-shot reads are always
-/// unfiltered.
+/// Returns the pressure and temperature oversampling for a
+/// [`SampleSettings`] preset. `UltraHighRes` pairs P ×128 with T ×8, as the
+/// datasheet recommends.
 fn preset_osr(settings: SampleSettings) -> (OsrP, OsrT) {
     match settings {
         SampleSettings::Fast => (OsrP::X1, OsrT::X1),
@@ -823,24 +803,18 @@ fn preset_osr(settings: SampleSettings) -> (OsrP, OsrT) {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Driver
-// ---------------------------------------------------------------------------
 
 /// BMP581 (or BMP585) driver over a bus interface `B` and a delay provider `D`.
 ///
 /// `B` is [`I2cInterface<I2C>`](crate::bus::I2cInterface) for a driver built
-/// with [`new`](Self::new) over the I2C bus `I2C`, or
-/// [`SpiInterface<SPI>`](crate::bus::SpiInterface) for one built with
-/// [`new_spi`](Self::new_spi) over the SPI device `SPI`. Every other method is
-/// the same on both.
+/// with [`new`](Self::new), or [`SpiInterface<SPI>`](crate::bus::SpiInterface)
+/// for one built with [`new_spi`](Self::new_spi) (see the [crate docs](crate)).
 #[cfg_attr(
     feature = "async",
     doc = "",
     doc = "Prefer [`new_async`](Self::new_async) / [`new_spi_async`](Self::new_spi_async) in an async",
-    doc = "application: [`new`](Self::new) and [`new_spi`](Self::new_spi) block",
-    doc = "for ~22 ms across power-up and the soft reset,",
-    doc = "and on an executor that is a busy-wait with every other task starved."
+    doc = "application: see the [crate docs](crate)."
 )]
 pub struct Bmp581<B, D> {
     bus: B,
@@ -910,11 +884,8 @@ impl<B, D> Bmp581<B, D> {
     /// [`start_fifo`](Self::start_fifo),
     /// [`read_temperature`](Self::read_temperature) or
     /// [`read_forced`](Self::read_forced)) writes it, in standby, with every
-    /// interrupt source off while it changes. The driver picks what the pin
-    /// signals from the mode: data-ready in normal mode and for one-shot
-    /// conversions; FIFO full, and the watermark when it isn't 0, in FIFO
-    /// mode; plus out-of-range in both when a window is set
-    /// ([`set_out_of_range`](Self::set_out_of_range)).
+    /// interrupt source off while it changes. What the pin signals follows
+    /// the mode (see the [module docs](crate::bmp581)).
     ///
     /// [`read_normal_irq`](Self::read_normal_irq) and
     /// [`read_fifo_irq`](Self::read_fifo_irq) need a [`IntMode::Latched`]
@@ -930,9 +901,9 @@ impl<B, D> Bmp581<B, D> {
         self.forced = None;
     }
 
-    /// The pin's active level for a pin read that needs the pin to signal
-    /// `want`; [`Error::InvalidConfig`] if the chip holds no latched setting
-    /// with those sources.
+    /// Returns whether the pin is active high, for a pin read that needs it
+    /// to signal `want`; [`Error::InvalidConfig`] if the chip holds no
+    /// latched setting with those sources.
     fn armed_active_high<E>(&self, want: IntArmed) -> Result<bool, Error<E>> {
         match self.int {
             Some(c) if self.int_armed == Some(want) => Ok(c.polarity == IntPolarity::ActiveHigh),

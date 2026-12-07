@@ -80,7 +80,7 @@ cargo +1.88 test --no-default-features
 
 # The dependency audit against deny.toml (advisories, licenses, sources),
 # which CI also runs weekly. cargo-deny 0.22 needs Rust 1.95 or later to
-# build, so install it with a recent stable toolchain.
+# build, so install it with the stable toolchain.
 rustup toolchain install stable
 cargo +stable install --locked "cargo-deny@^0.22"
 cargo deny check
@@ -107,13 +107,11 @@ the cross build when the `thumbv7em-none-eabihf` target isn't installed.
 
 ## Conventions
 
-- **Docstrings**: every new file gets a brief top-of-file comment describing
-  its purpose, and every public item gets a doc comment, enum variants
-  included: the crate is `#![warn(missing_docs)]` and CI fails on warnings.
-  A doc link to an `async`-only item must still resolve without the feature
-  (CI runs rustdoc both ways). Feature-gated items get their docs.rs feature
-  label from the crate-level `doc_cfg`, so they need no `doc(cfg)` of their
-  own.
+- **Rustdoc**: every public item has a doc comment, enum variants included:
+  the crate is `#![warn(missing_docs)]` and CI fails on warnings. A doc link
+  to an `async`-only item must still resolve without the feature (CI runs
+  rustdoc both ways). Feature-gated items get their docs.rs feature label from
+  the crate-level `doc_cfg`, so they need no `doc(cfg)` of their own.
 - **Crate attributes**: the crate is `#![forbid(unsafe_code)]` and
   `#![warn(missing_debug_implementations)]`: every public type implements
   `Debug`.
@@ -146,15 +144,27 @@ the cross build when the `thumbv7em-none-eabihf` target isn't installed.
   register it with `transports!`, which runs it over I2C and SPI. Write
   registers and bytes as literals from the datasheet, not the driver's
   constants.
-- **INT pin tests**: `m.pin()` hands out a mock pin, `m.script_pin([…])` sets
-  the levels it reports (the last one repeats) and `m.fail_pin()` makes every
-  pin call fail. The pin wait differs by mode (level checks and 1 ms waits
-  when blocking, one level wait when async), so build that part of an
-  expected trace with `pin_active` / `pin_timeout`; the rest of the trace is
-  shared as usual.
+- **INT pin tests**: the pin wait differs by mode, so build that part of an
+  expected trace with `pin_active` / `pin_timeout` from `tests/io/mock.rs`,
+  which also has the scripted mock pin; the rest of the trace is shared as
+  usual.
 - **Compensation math**: keep the pure `compensate` / `parse` functions free of
   I/O so they stay unit-testable, and add a test for any new sensor or formula
   (ideally against a datasheet reference value).
+
+### Comments
+
+Comments say what the code guarantees and why, to a reader who has only the
+code.
+
+- Each source file opens with a one- or two-sentence summary (`//!` in Rust).
+  Each public item's doc comment gives its contract, what it returns,
+  guarantees or raises.
+- Explain a mechanism once, at the code that has the constraint or in `docs/`,
+  and point to it from everywhere else.
+- State the constraint, not how the code got there: no debugging stories,
+  rejected alternatives or words like "currently" and "the bug"; those go in
+  the commit message.
 
 ## Hardware
 

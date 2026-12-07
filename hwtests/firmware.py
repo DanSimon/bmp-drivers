@@ -15,7 +15,7 @@ _built: dict[str, Path] = {}
 
 
 def firmware_for(spec: Spec) -> Path:
-    """The test firmware's ELF for `spec`, built on first use."""
+    """Return the test firmware's ELF for `spec`, built on first use."""
     if spec.name not in _built:
         plan = BuildPlan.from_spec(spec, FIRMWARE)
         plan.env["CARGO_TARGET_DIR"] = str(FIRMWARE / "target" / "specs" / spec.name)

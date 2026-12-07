@@ -41,14 +41,15 @@ const BEST: (OsrP, OsrT) = (OsrP::X128, OsrT::X8);
 /// How far a reading at any oversampling may be from one at [`BEST`]: the
 /// noisiest setting is about 0.78 Pa RMS (×1, datasheet table "pressure
 /// noise"), and 30 Pa leaves room for the bench's own drift over the case
-/// and for an offset between settings like the BMP390's.
+/// and for an offset between settings like the BMP390's (see
+/// hwtests/README.md).
 const FORCED_PA: f32 = 30.0;
 /// The temperature: self-heating over the case's back-to-back conversions,
 /// and the room.
 const FORCED_C: f32 = 0.5;
 
-/// The driver's forced waits (its `# Timing`: the typical conversion times
-/// summed, plus 5 %, rounded up): 107 ms at ×128 / ×128, 3 ms at ×1 / ×1.
+/// The driver's forced waits at ×128 / ×128 and at ×1 / ×1, from its
+/// `# Timing` table.
 const SLOWEST_MS: u64 = 107;
 const FASTEST_MS: u64 = 3;
 /// What a forced read may take beyond its wait: 3 ms standby when it writes
@@ -167,9 +168,8 @@ const RATE_TOLERANCE: f32 = 0.15;
 /// `read_normal`'s timeout: two sample periods.
 const NORMAL_TIMEOUT_MS: u32 = 40;
 
-/// `start_normal` at 50 Hz with the IIR filter, then `read_normal` back to
-/// back for 2 s: every sample is plausible and they come at the ODR. Then
-/// back to forced reads.
+/// Normal mode with the IIR filter, read back to back, gives plausible samples
+/// at the ODR; forced reads work again after.
 pub async fn rate<M: Mode>(p: &mut Peripherals) {
     let mut buf = [0u8; 16];
     let mut s = ok("new", Sensor::<M>::new(bus(p, &mut buf), ADDR).await);

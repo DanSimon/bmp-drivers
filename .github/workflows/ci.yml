@@ -1,7 +1,6 @@
 # CI: formatting, generated code, lints, docs, builds across feature combos and targets, tests,
-# the minimum supported Rust version and a publish dry run. `pre-commit run --all-files
-# --hook-stage manual` runs the same checks locally except the MSRV job and the dry run
-# (CONTRIBUTING.md).
+# the minimum supported Rust version and a publish dry run. CONTRIBUTING.md has the local
+# equivalent.
 # Actions are pinned by commit SHA, with the release (or branch) it was taken from in a comment.
 name: CI
 

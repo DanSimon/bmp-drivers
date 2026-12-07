@@ -35,12 +35,11 @@ spec_tokens! {
     });
 }
 
-/// The embassy config for this board.
+/// Returns the embassy config for this board.
 pub fn config() -> embassy_nrf::config::Config {
     #[allow(unused_mut)]
     let mut config = embassy_nrf::config::Config::default();
-    // embassy-nrf's APPROTECT steps end in a reset, which would end the
-    // runner's case: the firmware's `setup` takes them instead.
+    // `setup` (main.rs) takes the APPROTECT steps instead.
     #[cfg(spec_chip_series = "nrf52")]
     {
         config.debug = embassy_nrf::config::Debug::NotConfigured;
@@ -67,9 +66,9 @@ const VCC_OFF: embassy_time::Duration = embassy_time::Duration::from_millis(50);
 #[cfg(spec_vcc_switch)]
 const VCC_SETTLE: embassy_time::Duration = embassy_time::Duration::from_millis(20);
 
-/// The start of every case: the chip's peripherals, after a power cycle of
-/// the sensors where the spec has a VCC switch, so every case starts from
-/// their power-on reset.
+/// Starts a case: returns the chip's peripherals, after a power cycle of the
+/// sensors where the spec has a VCC switch, so every case starts from their
+/// power-on reset.
 pub fn init() -> Peripherals {
     #[allow(unused_mut)]
     let mut p = embassy_nrf::init(config());
@@ -93,8 +92,8 @@ pub fn init() -> Peripherals {
     p
 }
 
-/// A TWIM at 100 kHz with the nRF's internal pull-ups on (whether or not the
-/// breakout carries its own).
+/// Builds a TWIM at 100 kHz with the nRF's internal pull-ups on (whether or
+/// not the breakout carries its own).
 #[allow(dead_code)]
 fn bus<'d, T: twim::Instance>(
     twim: Peri<'d, T>,
@@ -112,7 +111,7 @@ where
     Twim::new(twim, Irqs, sda, scl, config, buf)
 }
 
-/// A module for one BMP group: its address, and its bus.
+/// Defines a module for one BMP group: its address, and its bus.
 macro_rules! sensor {
     ($model:ident, $flag:meta) => {
         #[cfg($flag)]
@@ -123,8 +122,8 @@ macro_rules! sensor {
             /// The sensor's 7-bit I2C address.
             pub const ADDR: u8 = boardspec_macros::spec!($model.addr);
 
-            /// The sensor's I2C bus, borrowing the TWIM and pins from `p`, so
-            /// a case can drop it and build another on the same TWIM.
+            /// Returns the sensor's I2C bus, borrowing the TWIM and pins from
+            /// `p`, so a case can drop it and build another on the same TWIM.
             pub fn bus<'d>(p: &'d mut Peripherals, buf: &'d mut [u8]) -> Twim<'d> {
                 super::bus(
                     spec_field!(p, $model.instance).reborrow(),

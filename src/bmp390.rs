@@ -10,11 +10,16 @@
 //! ([`Bmp390::new_spi`]); over SPI the chip sends one dummy byte before read
 //! data, which the interface skips.
 //!
+//! [`Bmp390::start_fifo`] batches samples in the on-chip FIFO for
+//! [`Bmp390::read_fifo`]; its watermark and [`Bmp390::fifo_status`] work
+//! with or without the INT pin.
+//!
 //! Nothing is mapped to the INT pin until [`Bmp390::set_interrupt`] stores a
 //! setting; the next start call writes it, and [`Bmp390::read_normal_irq`] /
 //! [`Bmp390::read_fifo_irq`] then wait on the pin instead of polling the bus.
 //! The driver picks what the pin signals from the mode: data-ready in normal
-//! mode, FIFO full and the watermark in FIFO mode.
+//! mode and for one-shot conversions; FIFO full, and the watermark when it
+//! isn't 0, in FIFO mode.
 //!
 //! # Timing
 //!
@@ -40,14 +45,12 @@
 //! A start call that returns [`Error::InvalidConfig`] up front (an ODR too
 //! fast for the oversampling, a watermark above the maximum) waits nothing.
 //!
-//! Every wait goes through the delay provider: a blocking call spends it in
-//! `DelayNs`, an `_async` call awaits it. Each register access adds one bus
-//! transaction on top.
+//! Every wait goes through the delay provider (see the [crate docs](crate));
+//! each register access adds one bus transaction on top.
 
 use crate::generic::SampleSettings;
 
-// The methods that touch the bus. `io_async.rs` is the hand-written source;
-// `io_blocking.rs` is generated from it by `tools/unasync.py`.
+// The bus I/O; `io_blocking.rs` is generated, see `tools/unasync.py`.
 #[cfg(feature = "async")]
 mod io_async;
 mod io_blocking;
@@ -55,9 +58,7 @@ mod io_blocking;
 use crate::bus::{I2cInterface, SpiInterface};
 use crate::{Error, Measurement};
 
-// ---------------------------------------------------------------------------
 // Register addresses
-// ---------------------------------------------------------------------------
 
 const REG_CHIP_ID: u8 = 0x00;
 const REG_ERR: u8 = 0x02;
@@ -101,7 +102,7 @@ const CHIP_ID_BMP390: u8 = 0x60;
 /// The value a BMP388 reports in `CHIP_ID`.
 const CHIP_ID_BMP388: u8 = 0x50;
 
-/// Whether `id` is the `CHIP_ID` of a chip this driver supports.
+/// Returns whether `id` is the `CHIP_ID` of a chip this driver supports.
 fn is_supported_chip(id: u8) -> bool {
     matches!(id, CHIP_ID_BMP390 | CHIP_ID_BMP388)
 }
@@ -166,25 +167,23 @@ const INT_CTRL_DRDY_EN: u8 = 1 << 6;
 /// to the pin.
 const INT_CTRL_RESET: u8 = INT_CTRL_LEVEL_HIGH;
 
-/// Whether `STATUS` has both `drdy_press` and `drdy_temp` set.
+/// Returns whether `STATUS` has both `drdy_press` and `drdy_temp` set.
 fn data_ready(status: u8) -> bool {
     const BOTH: u8 = STATUS_DRDY_PRESS | STATUS_DRDY_TEMP;
     status & BOTH == BOTH
 }
 
-/// Whether `STATUS` has `drdy_temp` set.
+/// Returns whether `STATUS` has `drdy_temp` set.
 fn temp_ready(status: u8) -> bool {
     status & STATUS_DRDY_TEMP != 0
 }
 
-/// Whether `ERR_REG` has `conf_err` set.
+/// Returns whether `ERR_REG` has `conf_err` set.
 fn conf_err(err: u8) -> bool {
     err & ERR_CONF != 0
 }
 
-// ---------------------------------------------------------------------------
 // OSR settings
-// ---------------------------------------------------------------------------
 
 /// Temperature oversampling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -206,9 +205,9 @@ pub enum OsrT {
 }
 
 impl OsrT {
-    /// Wait in ms after triggering a temperature-only forced conversion: the
-    /// datasheet's `234 + (163 + 2020·2^osr_t)` µs, rounded down to a ms
-    /// plus 2, as in [`OsrP::conversion_ms`].
+    /// Returns the wait in ms after triggering a temperature-only forced
+    /// conversion: the datasheet's `234 + (163 + 2020·2^osr_t)` µs, rounded
+    /// down to a ms, plus 2.
     fn temp_conversion_ms(self) -> u32 {
         let us: u32 = 234 + 163 + 2020 * (1 << self as u32);
         us / 1000 + 2
@@ -235,27 +234,20 @@ pub enum OsrP {
 }
 
 impl OsrP {
-    /// Wait in ms after triggering a forced conversion at `self` / `osr_t`,
-    /// before data-ready is first checked.
+    /// Returns the wait in ms after triggering a forced conversion at `self` /
+    /// `osr_t`, before data-ready is first checked: the formula and margin in
+    /// the module's `# Timing`.
     ///
-    /// The datasheet's maximum conversion time is
-    ///   t = 234 + (392 + 2020·2^osr_p) + (163 + 2020·2^osr_t) µs;
-    /// this uses 392 µs in the temperature term too, 229 µs of extra margin,
-    /// then rounds down to a ms and adds 2.
-    ///
-    /// This only sets the forced-mode wait. Whether a normal-mode ODR is
-    /// accepted is [`odr_fits`], which uses the figures from Bosch's reference
-    /// driver instead: the two disagree only at 200 Hz with ×1 / ×1, which
-    /// this formula would reject and Bosch's rule accepts.
+    /// It sets only the forced-mode wait. Whether a normal-mode ODR is
+    /// accepted is [`odr_fits`], by Bosch's figures: the two differ only at
+    /// 200 Hz with ×1 / ×1, which this formula would reject.
     fn conversion_ms(self, osr_t: OsrT) -> u32 {
         let us: u32 = 234 + 392 + 2020 * (1 << osr_t as u32) + 392 + 2020 * (1 << self as u32);
-        us / 1000 + 2 // round up with 2 ms margin
+        us / 1000 + 2
     }
 }
 
-// ---------------------------------------------------------------------------
 // ODR selection (odr_sel field, bits[4:0] of ODR register)
-// ---------------------------------------------------------------------------
 
 /// Output data rate in normal mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -301,14 +293,14 @@ pub enum Odr {
 }
 
 impl Odr {
-    /// Sample period in µs: 5 000 µs at 200 Hz, doubling with each step.
+    /// Returns the sample period in µs.
     fn period_us(self) -> u32 {
         5_000 << self as u32
     }
 }
 
-/// Whether a normal-mode conversion at `osr_p` / `osr_t` fits in the `odr`
-/// sample period, by the rule in Bosch's `bmp3.c`
+/// Returns whether a normal-mode conversion at `osr_p` / `osr_t` fits in the
+/// `odr` sample period, by the rule in Bosch's `bmp3.c`
 /// (`validate_osr_and_odr_settings`):
 ///   234 + (392 + 2000·2^osr_p) + (313 + 2000·2^osr_t) < period, in µs.
 ///
@@ -320,14 +312,12 @@ fn odr_fits(odr: Odr, osr_p: OsrP, osr_t: OsrT) -> bool {
     meas_us < odr.period_us()
 }
 
-/// `OSR`: `osr_t` in bits 5:3, `osr_p` in bits 2:0.
+/// Returns `OSR`: `osr_t` in bits 5:3, `osr_p` in bits 2:0.
 fn osr_reg(osr_p: OsrP, osr_t: OsrT) -> u8 {
     ((osr_t as u8) << 3) | (osr_p as u8)
 }
 
-// ---------------------------------------------------------------------------
 // IIR filter coefficient (bits[3:1] of CONFIG register)
-// ---------------------------------------------------------------------------
 
 /// IIR filter coefficient for the pressure and temperature data.
 ///
@@ -355,13 +345,13 @@ pub enum IirFilter {
     Coeff127 = 7,
 }
 
-/// `CONFIG`: `iir_filter` in bits 3:1.
+/// Returns `CONFIG`: `iir_filter` in bits 3:1.
 fn config_reg(iir: IirFilter) -> u8 {
     (iir as u8) << 1
 }
 
-/// Pressure oversampling, temperature oversampling and IIR filter for each
-/// [`SampleSettings`] preset.
+/// Returns the pressure oversampling, temperature oversampling and IIR
+/// filter for a [`SampleSettings`] preset.
 fn preset(settings: SampleSettings) -> ForcedConfig {
     match settings {
         SampleSettings::Fast => (OsrP::X1, OsrT::X1, IirFilter::Off),
@@ -371,9 +361,7 @@ fn preset(settings: SampleSettings) -> ForcedConfig {
     }
 }
 
-// ---------------------------------------------------------------------------
 // FIFO
-// ---------------------------------------------------------------------------
 
 /// Behavior when the FIFO fills up (`FIFO_CONFIG_1.fifo_stop_on_full`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -412,11 +400,10 @@ pub enum FifoSubsampling {
     X128 = 7,
 }
 
-/// FIFO settings for `start_fifo`: what happens when it is full, how many
-/// samples it skips between frames, and the watermark. The default is
+/// FIFO settings for [`start_fifo`](Bmp390::start_fifo). The default is
 /// streaming with no subsampling and no watermark. Take the default and set
 /// the fields you want: the struct is `#[non_exhaustive]`, so a field added
-/// later breaks no caller.
+/// in a minor release breaks no caller.
 ///
 /// ```
 /// # use bmp_drivers::bmp390::FifoConfig;
@@ -477,9 +464,8 @@ const FIFO_HDR_TIME: u8 = 0xA0;
 const FIFO_HDR_CONFIG_CHANGE: u8 = 0x48;
 const FIFO_HDR_CONFIG_ERROR: u8 = 0x44;
 
-/// `FIFO_CONFIG_1` for `mode`: `fifo_mode`, `fifo_press_en` and
-/// `fifo_temp_en` set, plus `fifo_stop_on_full` for [`FifoMode::StopOnFull`];
-/// sensor-time frames off.
+/// Returns `FIFO_CONFIG_1` for `mode`: pressure + temperature frames, no
+/// sensor-time frames.
 fn fifo_config_1(mode: FifoMode) -> u8 {
     const FIFO_MODE: u8 = 1 << 0;
     const STOP_ON_FULL: u8 = 1 << 1;
@@ -492,9 +478,8 @@ fn fifo_config_1(mode: FifoMode) -> u8 {
     FIFO_MODE | PRESS_EN | TEMP_EN | stop
 }
 
-/// `FIFO_CONFIG_2`: `fifo_subsampling` in bits 2:0, and `data_select = 01`
-/// (filtered) in bits 4:3 when `iir` is on, so the frames carry what the data
-/// registers would.
+/// Returns `FIFO_CONFIG_2`, with filtered frames (`data_select = 01`) when
+/// `iir` is on, so the frames carry what the data registers would.
 fn fifo_config_2(subsampling: FifoSubsampling, iir: IirFilter) -> u8 {
     const DATA_SELECT_FILTERED: u8 = 0b01 << 3;
     let filtered = if iir == IirFilter::Off {
@@ -505,21 +490,22 @@ fn fifo_config_2(subsampling: FifoSubsampling, iir: IirFilter) -> u8 {
     filtered | subsampling as u8
 }
 
-/// `FIFO_WTM_0` / `FIFO_WTM_1` for a watermark of `frames`: the 9-bit byte
-/// count `frames × 7` (one pressure + temperature frame each, as Bosch's
+/// Returns `FIFO_WTM_0` / `FIFO_WTM_1` for a watermark of `frames`: the 9-bit
+/// byte count `frames × 7` (one pressure + temperature frame each, as Bosch's
 /// driver counts it), low byte first.
 fn fifo_watermark_bytes(frames: u8) -> [u8; 2] {
     let bytes = u16::from(frames) * FIFO_FRAME_LEN as u16;
     [bytes as u8, (bytes >> 8) as u8 & 0x01]
 }
 
-/// The FIFO byte count in the 2 bytes at `FIFO_LENGTH_0`: 9 bits, LSB first.
+/// Returns the FIFO byte count in the 2 bytes at `FIFO_LENGTH_0`.
 fn fifo_length(buf: &[u8; 2]) -> usize {
     usize::from(buf[0]) | usize::from(buf[1] & 0x01) << 8
 }
 
-/// The body length of the frame that starts with `header`, or `None` for an
-/// empty frame (`0x80`) or an unknown header, where parsing stops.
+/// Returns the body length of the frame that starts with `header`, or
+/// `None` for an empty frame (`0x80`) or an unknown header, where parsing
+/// stops.
 fn fifo_body_len(header: u8) -> Option<usize> {
     match header {
         FIFO_HDR_PRESS_TEMP => Some(6),
@@ -529,18 +515,16 @@ fn fifo_body_len(header: u8) -> Option<usize> {
     }
 }
 
-/// The `(raw_t, raw_p)` in the body of a pressure + temperature FIFO frame:
-/// temperature first, then pressure (the reverse of the data registers),
-/// each 24-bit LSB first.
+/// Returns the `(raw_t, raw_p)` in the body of a pressure + temperature FIFO
+/// frame: temperature first, then pressure (the reverse of the data
+/// registers), each 24-bit LSB first.
 fn parse_fifo_frame(body: &[u8; 6]) -> (u32, u32) {
     let raw_t = body[0] as u32 | (body[1] as u32) << 8 | (body[2] as u32) << 16;
     let raw_p = body[3] as u32 | (body[4] as u32) << 8 | (body[5] as u32) << 16;
     (raw_t, raw_p)
 }
 
-// ---------------------------------------------------------------------------
 // INT pin configuration (INT_CTRL)
-// ---------------------------------------------------------------------------
 
 /// Level of the INT pin while an interrupt is active (`INT_CTRL.int_level`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -570,8 +554,8 @@ pub enum IntDrive {
 pub enum IntMode {
     /// Active until the driver reads `INT_STATUS` (data-ready), or until the
     /// FIFO is read below the level and `INT_STATUS` is read (FIFO
-    /// interrupts). What [`read_normal_irq`](Bmp390::read_normal_irq) and
-    /// [`read_fifo_irq`](Bmp390::read_fifo_irq) need.
+    /// interrupts). [`read_normal_irq`](Bmp390::read_normal_irq) and
+    /// [`read_fifo_irq`](Bmp390::read_fifo_irq) need this mode.
     #[default]
     Latched,
     /// Data-ready releases the pin 2.5 ms after it asserts; the FIFO
@@ -582,8 +566,8 @@ pub enum IntMode {
 
 /// INT pin settings for [`set_interrupt`](Bmp390::set_interrupt). The
 /// default is push-pull, active high, latched. Take the default and set the
-/// fields you want: the struct is `#[non_exhaustive]`, so a field added later
-/// breaks no caller.
+/// fields you want: the struct is `#[non_exhaustive]`, so a field added in a
+/// minor release breaks no caller.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[cfg_attr(feature = "defmt", derive(defmt::Format))]
 #[non_exhaustive]
@@ -596,8 +580,8 @@ pub struct IntConfig {
     pub mode: IntMode,
 }
 
-/// Compile-time check that code outside the crate can't build `FifoConfig`
-/// or `IntConfig` with a struct expression, `..Default::default()` included;
+/// Proves that code outside the crate can't build `FifoConfig` or
+/// `IntConfig` with a struct expression, `..Default::default()` included;
 /// the first block is the control that setting fields on a default compiles.
 ///
 /// ```
@@ -634,14 +618,11 @@ enum IntArmed {
     Fifo,
 }
 
-/// `INT_CTRL` for the INT pin setting `int` and the mode (`fifo`: the
-/// watermark in FIFO mode, `None` otherwise).
+/// Returns `INT_CTRL` for the INT pin setting `int` and the mode (`fifo`:
+/// the watermark in FIFO mode, `None` otherwise).
 ///
-/// With an interrupt set: the setting's drive, level and latch bits, plus
-/// `drdy_en` outside FIFO mode, or `ffull_en` (and `fwtm_en` when the
-/// watermark isn't 0) in FIFO mode. With none: the reset value outside FIFO
-/// mode; in FIFO mode the status bits latched for `fifo_status`, with
-/// nothing mapped to the pin.
+/// In FIFO mode with no interrupt set, the status bits still latch for
+/// `fifo_status`, with nothing mapped to the pin.
 fn int_ctrl(int: Option<IntConfig>, fifo: Option<u8>) -> u8 {
     let Some(c) = int else {
         return match fifo {
@@ -666,32 +647,27 @@ fn int_ctrl(int: Option<IntConfig>, fifo: Option<u8>) -> u8 {
     }
 }
 
-// ---------------------------------------------------------------------------
 // Public types
-// ---------------------------------------------------------------------------
 
 /// 7-bit I2C address with the SDO pin tied to GND, `0x76`.
 pub const ADDR_SDO_LOW: u8 = 0x76;
 /// 7-bit I2C address with the SDO pin tied to VDDIO, `0x77`.
 pub const ADDR_SDO_HIGH: u8 = 0x77;
 
-// ---------------------------------------------------------------------------
 // Calibration
-// ---------------------------------------------------------------------------
 
-// Compensation in `f64`, from the datasheet's formulas: trim parsing and the
-// temperature / pressure polynomials live in `comp_float`.
+// Trim parsing and the compensation formulas.
 mod comp_float;
 use comp_float::Calib;
 
 impl Calib {
-    /// The [`Measurement`] in a 6-byte burst from `REG_DATA`.
+    /// Parses and compensates a 6-byte burst from `REG_DATA`.
     fn measurement(&self, buf: &[u8; 6]) -> Measurement {
         let (raw_t, raw_p) = parse_data(buf);
         self.measurement_raw(raw_t, raw_p)
     }
 
-    /// The compensated [`Measurement`] for a raw sample pair.
+    /// Compensates a raw sample pair.
     fn measurement_raw(&self, raw_t: u32, raw_p: u32) -> Measurement {
         let (temperature, pressure) = self.compensate(raw_t, raw_p);
         Measurement {
@@ -732,9 +708,7 @@ fn parse_fifo(
     n
 }
 
-// ---------------------------------------------------------------------------
 // Driver
-// ---------------------------------------------------------------------------
 
 /// Settings a forced read applies: pressure and temperature oversampling,
 /// IIR filter.
@@ -751,17 +725,14 @@ type ForcedConfig = (OsrP, OsrT, IirFilter);
     feature = "async",
     doc = "",
     doc = "Prefer [`new_async`](Self::new_async) / [`new_spi_async`](Self::new_spi_async) in an async",
-    doc = "application: [`new`](Self::new) and [`new_spi`](Self::new_spi) block",
-    doc = "for ~15 ms across power-up and the soft reset,",
-    doc = "and on an executor that is a busy-wait with every other task starved."
+    doc = "application: see the [crate docs](crate)."
 )]
 pub struct Bmp390<B, D> {
     bus: B,
     delay: D,
     calib: Calib,
     /// The settings the last successful `read_forced` wrote, while the chip
-    /// still holds them in sleep; `None` after construction, a failed read,
-    /// `start_normal`, `start_fifo`, `read_temperature` or `soft_reset`.
+    /// is known to still hold them in sleep; `None` otherwise.
     forced: Option<ForcedConfig>,
     /// Whether `start_fifo` may have left the FIFO on (`FIFO_CONFIG_1`
     /// written); the next non-FIFO start switches it off.
@@ -800,10 +771,8 @@ impl<B, D> Bmp390<B, D> {
     /// configuration ([`start_normal`](Self::start_normal),
     /// [`start_fifo`](Self::start_fifo),
     /// [`read_temperature`](Self::read_temperature) or
-    /// [`read_forced`](Self::read_forced)) writes it, in sleep mode. The
-    /// driver picks what the pin signals from the mode: data-ready in normal
-    /// mode and for one-shot conversions; FIFO full, and the watermark when
-    /// it isn't 0, in FIFO mode.
+    /// [`read_forced`](Self::read_forced)) writes it, in sleep mode. What the
+    /// pin signals in each mode is in the [module docs](crate::bmp390).
     ///
     /// [`read_normal_irq`](Self::read_normal_irq) and
     /// [`read_fifo_irq`](Self::read_fifo_irq) need an [`IntMode::Latched`]
@@ -815,9 +784,9 @@ impl<B, D> Bmp390<B, D> {
         self.forced = None;
     }
 
-    /// The pin's active level for a pin read that needs the pin to signal
-    /// `want`; [`Error::InvalidConfig`] if the chip holds no latched setting
-    /// with those sources.
+    /// Returns whether the pin is active high, for a pin read that needs the
+    /// pin to signal `want`; [`Error::InvalidConfig`] if the chip holds no
+    /// latched setting with those sources.
     fn armed_active_high<E>(&self, want: IntArmed) -> Result<bool, Error<E>> {
         match self.int {
             Some(c) if self.int_armed == Some(want) => Ok(c.polarity == IntPolarity::ActiveHigh),
@@ -860,24 +829,21 @@ impl<SPI, D> Bmp390<SpiInterface<SPI>, D> {
     }
 }
 
-/// Parse the 6-byte data burst from REG_DATA into `(raw_t, raw_p)`.
-///
-/// Byte order: pressure XLSB/LSB/MSB then temperature XLSB/LSB/MSB.
+/// Parses the 6-byte burst from `REG_DATA` into `(raw_t, raw_p)`.
 fn parse_data(buf: &[u8; 6]) -> (u32, u32) {
     let raw_p = buf[0] as u32 | (buf[1] as u32) << 8 | (buf[2] as u32) << 16;
     let raw_t = buf[3] as u32 | (buf[4] as u32) << 8 | (buf[5] as u32) << 16;
     (raw_t, raw_p)
 }
 
-/// The raw temperature in a 3-byte burst from `REG_TEMP_DATA`, LSB first.
+/// Returns the raw temperature in a 3-byte burst from `REG_TEMP_DATA`, LSB
+/// first.
 fn parse_temp(buf: &[u8; 3]) -> u32 {
     buf[0] as u32 | (buf[1] as u32) << 8 | (buf[2] as u32) << 16
 }
 
-/// Tests for the BMP390 data and FIFO parsing and the register encodings.
-/// The compensation tests are in `comp_float`; the end-to-end vector (trim
-/// and raw bytes through `new` + `read_forced`, checked against the
-/// datasheet's formulas) is in `tests/io/bmp390.rs`.
+/// The compensation tests are in `comp_float`; the end-to-end vector is in
+/// `tests/io/bmp390.rs`.
 #[cfg(test)]
 mod tests {
     use super::*;

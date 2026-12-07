@@ -10,10 +10,10 @@ impl<I2C: I2c, D: DelayNs> Bmp581<I2cInterface<I2C>, D> {
     /// Create and initialize the driver over I2C, for the chip at 7-bit
     /// address `addr`.
     ///
-    /// Verifies the chip ID (writing nothing to a device that isn't a BMP581
-    /// or BMP585), issues a soft reset so no configuration from before (a
-    /// running FIFO, an IIR setting) survives, then checks the NVM status.
-    /// Takes ~22 ms across power-up and the soft reset.
+    /// Checks the chip ID and soft-resets the chip as every constructor does
+    /// (see the [crate docs](crate)), then checks the NVM status:
+    /// [`Error::NvmError`] if the NVM is not ready or reports an error. Takes
+    /// ~22 ms across power-up and the soft reset.
     pub fn new(i2c: I2C, delay: D, addr: u8) -> Result<Self, Error<I2C::Error>> {
         let mut dev = Self {
             bus: I2cInterface::new(i2c, addr),
@@ -35,9 +35,8 @@ impl<SPI: SpiDevice, D: DelayNs> Bmp581<SpiInterface<SPI>, D> {
     /// Create and initialize the driver over 4-wire SPI.
     ///
     /// The same sequence as [`new`](Bmp581::new), plus one
-    /// discarded read after the soft reset: the reset puts the chip back in
-    /// I2C/I3C mode, and the first SPI access only switches it to SPI.
-    /// `spi` owns chip select.
+    /// discarded read after the soft reset to select SPI (see the
+    /// [module docs](crate::bmp581)).
     pub fn new_spi(spi: SPI, delay: D) -> Result<Self, Error<SPI::Error>> {
         let mut dev = Self {
             bus: SpiInterface::new(spi, SPI_READ_DUMMY_BYTES),
@@ -56,13 +55,12 @@ impl<SPI: SpiDevice, D: DelayNs> Bmp581<SpiInterface<SPI>, D> {
 }
 
 impl<B: Interface, D: DelayNs> Bmp581<B, D> {
-    /// The constructors' sequence: wait out power-up, verify chip ID, then
-    /// [`reset`](Self::reset).
+    /// Waits out power-up and checks the chip ID ([`Error::InvalidChipId`]),
+    /// then resets the chip as [`reset`](Self::reset) does.
     fn init(&mut self) -> Result<(), Error<B::Error>> {
         self.delay.delay_ms(POWERUP_MS);
-        // Discarded read: after power-up the interface is in I2C/I3C mode,
-        // and over SPI this first access only switches it to SPI (its data is
-        // invalid). Over I2C it is a harmless extra read. Result ignored.
+        // Discarded read: selects SPI after power-up (see the module docs);
+        // harmless over I2C.
         let _ = self.bus.read_reg(REG_CHIP_ID);
         let chip_id = self.bus.read_reg(REG_CHIP_ID)?;
         if !is_supported_chip(chip_id) {
@@ -71,16 +69,15 @@ impl<B: Interface, D: DelayNs> Bmp581<B, D> {
         self.reset()
     }
 
-    /// Soft-reset (then, over SPI, switch the interface back to SPI), check
-    /// the NVM status, clear the reset flag: the reset half of the
-    /// constructor, and all of [`soft_reset`](Self::soft_reset).
+    /// Soft-resets the chip and checks the NVM ([`Error::NvmError`]), leaving
+    /// no `INT_STATUS` bit kept: the reset half of the constructor, and all
+    /// of [`soft_reset`](Self::soft_reset).
     fn reset(&mut self) -> Result<(), Error<B::Error>> {
         // The reset leaves the chip in standby with its reset configuration.
         self.bus.write_reg(REG_CMD, CMD_SOFT_RESET)?;
         self.delay.delay_ms(SOFT_RESET_MS);
         if B::IS_SPI {
-            // The reset put the interface back in I2C/I3C mode: the first SPI
-            // access only switches it to SPI, and returns invalid data.
+            // Discarded read: re-selects SPI after the reset.
             self.bus.read_reg(REG_CHIP_ID)?;
         }
         let status = self.bus.read_reg(REG_STATUS)?;
@@ -96,9 +93,8 @@ impl<B: Interface, D: DelayNs> Bmp581<B, D> {
     /// its reset value (standby, FIFO off), a 2 ms wait, and the NVM check
     /// ([`Error::NvmError`] if the NVM is not ready or reports an error).
     ///
-    /// Over SPI it also does the constructor's discarded read: the reset puts
-    /// the chip back in I2C/I3C mode. The driver is left as the constructor
-    /// leaves it: the next [`read_forced`](Self::read_forced)
+    /// The driver is left as the constructor leaves it: the next
+    /// [`read_forced`](Self::read_forced)
     /// writes its whole configuration, and the out-of-range and interrupt
     /// settings are gone (the INT pin is off).
     pub fn soft_reset(&mut self) -> Result<(), Error<B::Error>> {
@@ -137,14 +133,13 @@ impl<B: Interface, D: DelayNs> Bmp581<B, D> {
     /// out-of-range window if `oor` is set, the INT pin setting if it
     /// changed, and the interrupt sources for the mode (`fifo`: the
     /// watermark in FIFO mode, `None` otherwise; see `int_source`). Clears
-    /// the `INT_STATUS` bits kept from before: they belong to the old
-    /// configuration.
+    /// the `INT_STATUS` bits latched under the previous configuration.
     ///
     /// The pin setting changes as §4.7.3.2 asks: every source off, a read of
-    /// `INT_STATUS`, then `INT_CONFIG` (and over SPI, 1 µs of CSB idle time
-    /// after it, §5.5.4). With an interrupt set or in FIFO mode the
-    /// `INT_STATUS` read happens anyway, so no flag from before this call
-    /// survives for the pin reads or `fifo_status`.
+    /// `INT_STATUS`, then `INT_CONFIG` (and over SPI, the CSB idle time of
+    /// [`INT_CONFIG_SPI_IDLE_US`] after it). With an interrupt set or in FIFO
+    /// mode the `INT_STATUS` read happens anyway, so no flag from before this
+    /// call survives for the pin reads or `fifo_status`.
     fn configure(
         &mut self,
         osr_config: u8,
@@ -156,8 +151,6 @@ impl<B: Interface, D: DelayNs> Bmp581<B, D> {
         self.int_status = 0;
         self.int_armed = None;
         self.bus.write_reg(REG_OSR, osr_config)?;
-        // DSP_CONFIG: compensation on; read out the filtered values of the
-        // channels with an IIR set
         self.bus
             .write_reg(REG_DSP_CONFIG, dsp_config(iir_p, iir_t, oor.is_some()))?;
         self.bus.write_reg(REG_DSP_IIR, dsp_iir(iir_p, iir_t))?;
@@ -196,9 +189,8 @@ impl<B: Interface, D: DelayNs> Bmp581<B, D> {
         Ok(())
     }
 
-    /// Reads `INT_STATUS`, which clears on read, and ORs it into the
-    /// `int_status` field, so a bit one caller does not take survives for
-    /// another. Returns the bits read.
+    /// Reads `INT_STATUS`, ORs it into the `int_status` field, and returns the
+    /// bits read.
     fn read_int_status(&mut self) -> Result<u8, Error<B::Error>> {
         let bits = self.bus.read_reg(REG_INT_STATUS)?;
         self.int_status |= bits;
@@ -226,10 +218,8 @@ impl<B: Interface, D: DelayNs> Bmp581<B, D> {
         Err(Error::Timeout)
     }
 
-    /// Single one-shot measurement (Forced mode).
-    ///
-    /// Triggers a conversion, waits for data-ready, returns the result.
-    /// The device returns to STANDBY automatically after the measurement.
+    /// Takes one forced-mode (one-shot) measurement; the chip returns to
+    /// standby after it.
     ///
     /// One-shot reads are always unfiltered: the IIR filter is bypassed. In
     /// forced mode the filter would run across calls however far apart they
@@ -238,7 +228,8 @@ impl<B: Interface, D: DelayNs> Bmp581<B, D> {
     ///
     /// The wait after the trigger is the datasheet's pressure and
     /// temperature conversion times for `osr_p` / `osr_t`, plus 5 %; then
-    /// data-ready is checked up to 10 times, 1 ms apart.
+    /// data-ready is checked up to 10 times, 1 ms apart, before
+    /// [`Error::Timeout`].
     ///
     /// The first call, a call with settings other than the last successful
     /// one's, and the first call after
@@ -394,8 +385,9 @@ impl<B: Interface, D: DelayNs> Bmp581<B, D> {
     /// `out_of_range` and the call waits again, up to `timeout_ms`
     /// once more.
     ///
-    /// The future can be dropped while it waits on the pin: no bus
-    /// transaction is in flight then, and the driver's state is unchanged.
+    /// If the call is cancelled while it waits on the pin (its future
+    /// dropped), no bus transaction is in flight and the driver's state is
+    /// unchanged.
     pub fn read_normal_irq<P: embedded_hal::digital::InputPin>(
         &mut self,
         int: &mut P,
@@ -431,17 +423,16 @@ impl<B: Interface, D: DelayNs> Bmp581<B, D> {
     ///
     /// The chip enters deep standby only in standby mode with `deep_dis = 0`,
     /// an ODR setting below 5 Hz, the FIFO disabled, and both IIR filters
-    /// bypassed. This goes to standby first, then disables the FIFO, bypasses
-    /// the IIR and writes `ODR_CONFIG` for 1 Hz standby with deep standby
-    /// allowed. Configuration is kept; the next read or start call wakes the
-    /// part (its `sleep()` sets a 240 Hz ODR, which leaves deep standby).
+    /// bypassed; this call sets all four. Configuration is otherwise kept;
+    /// the next read or start call wakes the part (its `sleep()` sets a
+    /// 240 Hz ODR, which leaves deep standby).
     pub fn deep_standby(&mut self) -> Result<(), Error<B::Error>> {
         self.forced = None;
         self.sleep()?;
-        self.bus.write_reg(REG_FIFO_SEL, FIFO_SEL_DISABLED)?; // required for deep standby
+        self.bus.write_reg(REG_FIFO_SEL, FIFO_SEL_DISABLED)?;
         self.fifo_on = false;
         self.bus.write_reg(REG_DSP_IIR, DSP_IIR_BYPASS)?;
-        self.bus.write_reg(REG_ODR, ODR_DEEP_STANDBY)?; // deep_dis=0, ODR 1 Hz, standby
+        self.bus.write_reg(REG_ODR, ODR_DEEP_STANDBY)?;
         Ok(())
     }
 
@@ -468,9 +459,9 @@ impl<B: Interface, D: DelayNs> Bmp581<B, D> {
     /// temperature.
     ///
     /// `fifo.watermark` frames (0 for none) raise the watermark flag that
-    /// [`fifo_status`](Self::fifo_status) reports; with an
-    /// interrupt set ([`set_interrupt`](Self::set_interrupt)) the watermark
-    /// and FIFO full drive the INT pin, and data-ready doesn't. A watermark
+    /// [`fifo_status`](Self::fifo_status) reports, and with an
+    /// interrupt set ([`set_interrupt`](Self::set_interrupt)) the INT pin
+    /// (see the [module docs](crate::bmp581)). A watermark
     /// above [`FIFO_WATERMARK_MAX`] returns [`Error::InvalidConfig`] with no
     /// I/O.
     ///
@@ -508,20 +499,18 @@ impl<B: Interface, D: DelayNs> Bmp581<B, D> {
         self.check_odr_valid()
     }
 
-    /// Number of complete frames currently waiting in the FIFO
+    /// Returns the number of complete frames in the FIFO
     /// (0..=[`FIFO_MAX_FRAMES`]).
     pub fn fifo_count(&mut self) -> Result<u8, Error<B::Error>> {
         Ok(fifo_count_field(self.bus.read_reg(REG_FIFO_COUNT)?))
     }
 
-    /// Drain buffered frames into `out`, returning how many were written.
+    /// Drains buffered frames into `out`, one [`Measurement`] each, and
+    /// returns how many were written to the front of `out`.
     ///
-    /// Reads at most `out.len()` frames (or however many are available, if
-    /// fewer, and never more than [`FIFO_MAX_FRAMES`]) in one burst from
-    /// `FIFO_DATA`, as Bosch's reference driver does. Each frame becomes one
-    /// [`Measurement`]. Stops early if an empty-frame marker is hit, so the
-    /// returned count is always the number of valid measurements written to
-    /// the front of `out`.
+    /// Reads up to `out.len()` frames (no more than are available, and at
+    /// most [`FIFO_MAX_FRAMES`]) in one burst from `FIFO_DATA`, as Bosch's
+    /// reference driver does, stopping at the first empty frame.
     pub fn read_fifo(&mut self, out: &mut [Measurement]) -> Result<usize, Error<B::Error>> {
         let n = fifo_frames_to_read(self.fifo_count()?, out.len());
         if n == 0 {
@@ -549,8 +538,8 @@ impl<B: Interface, D: DelayNs> Bmp581<B, D> {
     /// active while the FIFO is at or over the level, so if `out` is too
     /// small to take it below, the next call returns at once with more
     /// frames. The call can return 0: the chip may raise a FIFO interrupt
-    /// again while the FIFO is being read (§4.7.3.2). The future can be
-    /// dropped while it waits on the pin, as with
+    /// again while the FIFO is being read (§4.7.3.2). Cancelling the call
+    /// while it waits on the pin is safe, as with
     /// [`read_normal_irq`](Self::read_normal_irq).
     pub fn read_fifo_irq<P: embedded_hal::digital::InputPin>(
         &mut self,
@@ -565,7 +554,8 @@ impl<B: Interface, D: DelayNs> Bmp581<B, D> {
         Ok(n)
     }
 
-    /// The FIFO watermark and full flags since they were last taken.
+    /// Returns the FIFO watermark and full flags raised since they were last
+    /// taken.
     ///
     /// Reads `INT_STATUS` once, keeping the bits other callers take
     /// (data-ready, out-of-range). A flag stays set on the chip while the

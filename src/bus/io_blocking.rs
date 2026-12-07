@@ -56,8 +56,9 @@ impl<SPI: SpiDevice> Interface for SpiInterface<SPI> {
     type Error = SPI::Error;
     const IS_SPI: bool = true;
 
-    /// One transaction (chip select held throughout): the control byte and
-    /// any dummy bytes out, then `buf` in, the address auto-incrementing.
+    /// Reads in one transaction, chip select held throughout: the control
+    /// byte and any dummy bytes out, then `buf` in, the address
+    /// auto-incrementing.
     fn read(&mut self, reg: u8, buf: &mut [u8]) -> Result<(), Error<SPI::Error>> {
         let (header, len) = self.read_header(reg);
         self.spi

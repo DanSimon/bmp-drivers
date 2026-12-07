@@ -21,16 +21,13 @@
 
 use crate::Measurement;
 
-// ---------------------------------------------------------------------------
-// SampleSettings
-// ---------------------------------------------------------------------------
-
-/// Preset measurement quality levels, mapped to sensor-appropriate OSR / IIR
-/// settings by each driver's [`GetMeasurement`] implementation. The BMP581
-/// maps presets to oversampling only: its one-shot reads are always unfiltered.
+/// Measurement quality presets. Each driver's [`GetMeasurement`]
+/// implementation maps them to its own oversampling and IIR settings; the
+/// BMP581 maps them to oversampling only, since its one-shot reads are always
+/// unfiltered.
 ///
-/// Time a `get_measurement` call spends in `DelayNs`, from each driver's
-/// conversion waits (bus transactions extra):
+/// A `get_measurement` call spends this long in `DelayNs` (bus transactions
+/// extra):
 ///
 /// | Variant        | Noise    | BMP180 | BMP280 | BMP390 | BMP581 |
 /// |----------------|----------|--------|--------|--------|--------|
@@ -39,14 +36,12 @@ use crate::Measurement;
 /// | `HighRes`      | low      | 19 ms  | ~25 ms | 39 ms  | 12 ms  |
 /// | `UltraHighRes` | lowest   | 31 ms  | ~48 ms | 75 ms  | 87 ms  |
 ///
-/// The BMP180, BMP390 and BMP581 wait a fixed time per setting; the BMP280
-/// polls its `measuring` bit every 1 ms, so its column is the datasheet's
-/// maximum conversion time rounded up to the next ms. The BMP390 and BMP581
-/// then check data-ready up to 10 times, 1 ms apart, if it isn't set yet.
-/// The BMP280, BMP390 and BMP581 add the writes of a configuration change
-/// when the preset differs from the last forced read's settings (the BMP581
-/// also a 3 ms standby wait). Each module's docs list the times of every
-/// call.
+/// The BMP280 polls for the end of the conversion, so its column is the
+/// datasheet's maximum conversion time rounded up to the next ms. The BMP390
+/// and BMP581 can then check data-ready up to 10 times, 1 ms apart. A preset
+/// that differs from the last forced read's settings adds the writes of a
+/// configuration change (and, on the BMP581, a 3 ms standby wait). Each
+/// sensor module's `# Timing` table gives the waits of every call.
 ///
 /// The default is `Balanced`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -63,10 +58,6 @@ pub enum SampleSettings {
     UltraHighRes,
 }
 
-// ---------------------------------------------------------------------------
-// GetMeasurement (blocking)
-// ---------------------------------------------------------------------------
-
 /// Blocking, model-agnostic single-shot measurement.
 ///
 /// Every driver implements this by translating [`SampleSettings`] into its own
@@ -76,13 +67,9 @@ pub trait GetMeasurement {
     /// [`crate::Error`] over the I2C or SPI bus error).
     type Error;
 
-    /// Take a one-shot measurement at the requested quality preset.
+    /// Takes a one-shot measurement at the requested quality preset.
     fn get_measurement(&mut self, settings: SampleSettings) -> Result<Measurement, Self::Error>;
 }
-
-// ---------------------------------------------------------------------------
-// GetMeasurementAsync (async)
-// ---------------------------------------------------------------------------
 
 /// Async counterpart to [`GetMeasurement`].
 ///
@@ -95,7 +82,7 @@ pub trait GetMeasurementAsync {
     /// Error type surfaced by the underlying driver.
     type Error;
 
-    /// Take a one-shot measurement at the requested quality preset.
+    /// Takes a one-shot measurement at the requested quality preset.
     async fn get_measurement_async(
         &mut self,
         settings: SampleSettings,

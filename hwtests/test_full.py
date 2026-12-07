@@ -1,7 +1,6 @@
 """The comprehensive set, across the I2C API. Each test runs one area of the
-firmware's cases (`<model>::<area>::`, bodies in firmware/src/<model>/full.rs),
-each case once blocking and once async; tolerances and the datasheet figures
-they rest on are at the top of each body's file."""
+firmware's cases (`<model>::<area>::`, bodies in firmware/src/<model>/full.rs);
+see README.md."""
 
 import pytest
 
@@ -14,10 +13,8 @@ pytestmark = pytest.mark.full
 @every_sensor
 def test_forced(board: Target, sensor: str) -> None:
     """Every oversampling setting reads within tolerance of the
-    highest-resolution one; a repeat with the same settings (the cached
-    path) matches; a change of settings takes effect, by the conversion's
-    duration or (BMP390, BMP581) a fast read that would time out on stale
-    settings."""
+    highest-resolution one, a repeat with the same settings (the cached path)
+    matches, and a change of settings takes effect."""
     board.check(f"{sensor}::forced::")
 
 
@@ -31,16 +28,15 @@ def test_presets(board: Target, sensor: str) -> None:
 
 @every_sensor
 def test_temperature(board: Target, sensor: str) -> None:
-    """`read_temperature` agrees with a full read's temperature within
-    0.5 °C, and the full read after it is plausible again."""
+    """`read_temperature` agrees with a full read's temperature, and the full
+    read after it is plausible again."""
     board.check(f"{sensor}::temperature::")
 
 
 @on("bmp280", "bmp390", "bmp581")
 def test_normal(board: Target, sensor: str) -> None:
-    """Normal mode with the IIR filter: plausible samples, at the ODR within
-    15 % (BMP390, BMP581) or changing over 2 s (BMP280, which has no
-    data-ready flag to count by); then forced reads again."""
+    """Normal mode with the IIR filter gives plausible samples, at the ODR
+    (BMP390, BMP581) or changing (BMP280); forced reads work again after."""
     board.check(f"{sensor}::normal::")
 
 

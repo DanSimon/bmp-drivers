@@ -12,10 +12,11 @@ use bmp_drivers::bmp390::{Bmp390, IirFilter, OsrP, OsrT};
 use embassy_nrf::Peripherals;
 use embassy_time::Delay;
 
-/// The settings the smoke cases read at: the datasheet's standard resolution (pressure ×4, temperature ×1), unfiltered.
+/// The settings the smoke cases read at: the datasheet's standard resolution
+/// (pressure ×4, temperature ×1), unfiltered.
 const SMOKE: (OsrP, OsrT, IirFilter) = (OsrP::X4, OsrT::X1, IirFilter::Off);
 
-/// The constructor finds the chip at the spec's address (chip ID, soft reset, calibration read).
+/// The constructor finds the chip at the spec's address.
 #[embedded_test::tests]
 mod detect {
     use super::*;

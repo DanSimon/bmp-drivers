@@ -21,14 +21,12 @@
 //! | `read_temperature` | 5 ms |
 //! | `sleep`, `set_oversample`, `release` | none |
 //!
-//! Every wait goes through the delay provider: a blocking call spends it in
-//! `DelayNs`, an `_async` call awaits it. Each register access adds one bus
-//! transaction on top.
+//! Each register access adds one bus transaction on top. The [crate
+//! docs](crate) say how the waits run, blocking or async.
 
 use crate::generic::SampleSettings;
 
-// The methods that touch the bus. `io_async.rs` is the hand-written source;
-// `io_blocking.rs` is generated from it by `tools/unasync.py`.
+// The bus I/O; `io_blocking.rs` is generated, see `tools/unasync.py`.
 #[cfg(feature = "async")]
 mod io_async;
 mod io_blocking;
@@ -36,9 +34,7 @@ mod io_blocking;
 use crate::bus::I2cInterface;
 use crate::{Error, Measurement};
 
-// ---------------------------------------------------------------------------
-// Register addresses & commands
-// ---------------------------------------------------------------------------
+// Register addresses and commands
 
 const REG_CHIP_ID: u8 = 0xD0;
 const REG_SOFT_RESET: u8 = 0xE0;
@@ -48,8 +44,6 @@ const CALIB_START: u8 = 0xAA;
 
 const CMD_TEMP: u8 = 0x2E;
 const CMD_PRES_BASE: u8 = 0x34;
-// Writing 0x00 to REG_CONTROL cancels any in-flight conversion and returns
-// the device to its minimum-power standby state.
 const CMD_SLEEP: u8 = 0x00;
 /// Written to `REG_SOFT_RESET`, runs the same sequence as a power-on reset.
 const CMD_SOFT_RESET: u8 = 0xB6;
@@ -59,10 +53,6 @@ const STARTUP_MS: u32 = 10;
 const CHIP_ID: u8 = 0x55;
 /// The BMP180's 7-bit I2C address, `0x77` (fixed).
 pub const ADDR: u8 = 0x77;
-
-// ---------------------------------------------------------------------------
-// Oversampling setting
-// ---------------------------------------------------------------------------
 
 /// Pressure oversampling (`oss`), set by `new` or [`Bmp180::set_oversample`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -80,8 +70,8 @@ pub enum OversampleSetting {
 }
 
 impl OversampleSetting {
-    /// Wait for a pressure conversion at this setting, in ms: the datasheet
-    /// maximum conversion time (4.5 / 7.5 / 13.5 / 25.5 ms) rounded up.
+    /// Returns the wait for a pressure conversion at this setting, in ms: the
+    /// datasheet maximum conversion time rounded up.
     fn pressure_wait_ms(self) -> u32 {
         match self {
             OversampleSetting::UltraLowPower => 5,
@@ -91,15 +81,15 @@ impl OversampleSetting {
         }
     }
 
-    /// The `ctrl_meas` command that starts a pressure conversion at this
-    /// setting: `0x34` with `oss` in bits 7:6.
+    /// Returns the `ctrl_meas` command that starts a pressure conversion at
+    /// this setting: `0x34` with `oss` in bits 7:6.
     fn pressure_cmd(self) -> u8 {
         CMD_PRES_BASE | ((self as u8) << 6)
     }
 }
 
-/// The raw pressure `UP` from the 3-byte `MSB, LSB, XLSB` burst at `oss`:
-/// `(MSB << 16 | LSB << 8 | XLSB) >> (8 - oss)` (datasheet section 3.5).
+/// Returns the raw pressure `UP` from the 3-byte `MSB, LSB, XLSB` burst at
+/// `oss`: its top `16 + oss` bits (datasheet section 3.5).
 fn parse_up(buf: &[u8; 3], oss: OversampleSetting) -> u32 {
     (u32::from(buf[0]) << 16 | u32::from(buf[1]) << 8 | u32::from(buf[2])) >> (8 - oss as u8)
 }
@@ -107,10 +97,6 @@ fn parse_up(buf: &[u8; 3], oss: OversampleSetting) -> u32 {
 /// Wait for a temperature conversion, in ms: the datasheet maximum (4.5 ms)
 /// rounded up.
 const TEMP_WAIT_MS: u32 = 5;
-
-// ---------------------------------------------------------------------------
-// Calibration data (private)
-// ---------------------------------------------------------------------------
 
 struct CalibrationData {
     ac1: i16,
@@ -138,24 +124,19 @@ impl CalibrationData {
             ac6: u16_be(10),
             b1: i16_be(12),
             b2: i16_be(14),
-            // bytes 16-17 are MB — reserved, unused by compensation algorithm
+            // Bytes 16-17 are MB, which the compensation doesn't use.
             mc: i16_be(18),
             md: i16_be(20),
         }
     }
 }
 
-// ---------------------------------------------------------------------------
-// Driver
-// ---------------------------------------------------------------------------
-
 /// BMP180 driver over an I2C bus `I2C` and a delay provider `D`.
 #[cfg_attr(
     feature = "async",
     doc = "",
-    doc = "Prefer [`new_async`](Self::new_async) in an async application:",
-    doc = "[`new`](Self::new) blocks through the post-reset start-up time (~10 ms),",
-    doc = "and on an executor that is a busy-wait with every other task starved."
+    doc = "Prefer [`new_async`](Self::new_async) in an async application: see the",
+    doc = "[crate docs](crate)."
 )]
 pub struct Bmp180<I2C, D> {
     bus: I2cInterface<I2C>,
@@ -175,9 +156,8 @@ impl<I2C, D> core::fmt::Debug for Bmp180<I2C, D> {
 }
 
 impl<I2C, D> Bmp180<I2C, D> {
-    /// Change the oversampling setting used by subsequent `read()` /
-    /// `read_async()` calls. A `get_measurement` / `get_measurement_async`
-    /// call sets it too, to its preset's setting, and it stays that way.
+    /// Change the oversampling setting of later `read` calls (see the [module
+    /// docs](crate::bmp180)).
     pub fn set_oversample(&mut self, os: OversampleSetting) {
         self.oversample = os;
     }
@@ -191,9 +171,7 @@ impl<I2C, D> Bmp180<I2C, D> {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Compensation (pure, shared between blocking and async)
-// ---------------------------------------------------------------------------
+// Compensation (pure, shared by both I/O paths)
 
 /// Returns whether a raw 22-byte calibration block is plausible: the datasheet
 /// says no word (MB included) may read as `0x0000` or `0xFFFF`.
@@ -208,11 +186,13 @@ fn calib_words_valid(buf: &[u8; 22]) -> bool {
 /// 3.5).
 ///
 /// Every `/ 2^n` in the datasheet flow chart is an arithmetic shift (a floor,
-/// as in Bosch's BMP180 API); only the true divisions (`MC·2^11 / (X1 + MD)`,
-/// `B7·2 / B4`, `B7 / B4`) truncate toward zero. Intermediates are `i64`, so no
-/// step can overflow; for samples a working sensor produces they equal the
-/// datasheet's 32-bit values. Returns `None` for a zero divisor, or when `B4`
-/// or `B7` (unsigned 32-bit in the datasheet) fall outside `u32`.
+/// as in Bosch's BMP180 API, and the only reading that reproduces the
+/// datasheet example's X2 = −7859 and p = 69964); only the true divisions
+/// (`MC·2^11 / (X1 + MD)`, `B7·2 / B4`, `B7 / B4`) truncate toward zero.
+/// Intermediates are `i64`, so no step can overflow; for samples a working
+/// sensor produces they equal the datasheet's 32-bit values. Returns `None`
+/// for a zero divisor, or when `B4` or `B7` (unsigned 32-bit in the
+/// datasheet) fall outside `u32`.
 fn compensate(calib: &CalibrationData, ut: u16, up_raw: u32, oss: u8) -> Option<Measurement> {
     let b5 = compute_b5(calib, ut)?;
     let temperature = b5_to_temperature(b5);
@@ -258,9 +238,8 @@ fn compensate(calib: &CalibrationData, ut: u16, up_raw: u32, oss: u8) -> Option<
     })
 }
 
-/// The temperature half of [`compensate`]: `B5`, the intermediate both the
-/// temperature and the pressure formulas start from, or `None` for a zero
-/// divisor (`X1 + MD = 0`).
+/// Returns `B5`, the intermediate both the temperature and the pressure
+/// formulas start from, or `None` for a zero divisor (`X1 + MD = 0`).
 fn compute_b5(calib: &CalibrationData, ut: u16) -> Option<i64> {
     let ac5 = i64::from(calib.ac5);
     let ac6 = i64::from(calib.ac6);
@@ -271,7 +250,7 @@ fn compute_b5(calib: &CalibrationData, ut: u16) -> Option<i64> {
     Some(x1 + x2)
 }
 
-/// The temperature in °C for `B5`: `(B5 + 8) / 2^4` in 0.1 °C.
+/// Converts `B5` to °C.
 fn b5_to_temperature(b5: i64) -> f32 {
     ((b5 + 8) >> 4) as f32 / 10.0
 }
@@ -291,15 +270,13 @@ fn sample_settings_to_oversample(settings: SampleSettings) -> OversampleSetting 
     }
 }
 
-/// Tests for the pure BMP180 compensation math against the Bosch datasheet's
-/// worked example (section 3.5), which publishes reference calibration + raw
-/// values and their expected outputs.
+/// Tests the compensation math against the datasheet (section 3.5).
 #[cfg(test)]
 mod tests {
     use super::*;
 
     /// Encodes the datasheet example calibration into its 22-byte big-endian
-    /// register block (MB at bytes 16-17 is unused by the algorithm).
+    /// register block.
     fn datasheet_calib_bytes() -> [u8; 22] {
         let mut buf = [0u8; 22];
         buf[0..2].copy_from_slice(&408i16.to_be_bytes()); // AC1
@@ -346,11 +323,8 @@ mod tests {
     /// real parts are on, where `X3` in `B4` is negative.
     ///
     /// Expected values come from a transcription of the datasheet flow chart
-    /// (section 3.5) outside this crate: the `/ 2^n` steps floor like an
-    /// arithmetic shift (the only reading that reproduces the datasheet's own
-    /// example, X2 = −7859 and p = 69964), and the true divisions
-    /// (`MC·2^11 / (X1 + MD)`, `B7·2 / B4`, `B7 / B4`) truncate toward zero as C
-    /// does.
+    /// (section 3.5) outside this crate, with the rounding [`compensate`]
+    /// documents.
     const REFERENCE_POINTS: &[(u16, u32, u8, f32, f32)] = &[
         (13940, 17152, 0, -40.0, 43891.0),
         (13940, 34331, 0, -40.0, 89140.0),
@@ -455,9 +429,9 @@ mod tests {
         }
     }
 
-    /// Sweeps UT across −40 °C to +85 °C (above the pole) at every `oss` and
-    /// over the pressure range; the test profile has overflow checks on, so
-    /// any overflowing step panics here.
+    /// Proves that no step overflows (the test profile panics on overflow) and
+    /// that both outputs rise monotonically across −40 °C to +85 °C (above the
+    /// pole), every `oss` and the pressure range.
     #[test]
     fn compensate_sweep_operating_range() {
         let calib = CalibrationData::from_bytes(&datasheet_calib_bytes());

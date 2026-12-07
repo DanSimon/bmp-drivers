@@ -24,8 +24,8 @@
 //!
 //! Every constructor reads the chip ID first and, if it isn't one the driver
 //! supports, returns [`Error::InvalidChipId`] without writing anything. It
-//! then soft-resets the chip, so no configuration from before an MCU reset
-//! survives, and waits out the start-up time.
+//! then soft-resets the chip, so the chip starts from its reset state even
+//! after an MCU reset, and waits out the start-up time.
 //!
 //! A driver remembers what it last wrote to the chip: a `read_forced` that
 //! repeats the last one's settings only starts the conversion. It assumes
@@ -39,12 +39,11 @@
 //! [`GetMeasurementAsync`][gma] traits, which every
 //! driver implements.
 //!
-//! The BMP390 and BMP581 can also signal through their INT pin:
-//! `set_interrupt` stores the pin setting, and `read_normal_irq` /
-//! `read_fifo_irq` (with `_async` twins) wait on a pin the caller lends them,
+//! The BMP390 and BMP581 also have a FIFO and an INT pin: their
+//! `read_normal_irq` / `read_fifo_irq` wait on a pin the caller lends them,
 //! an [`InputPin`](embedded_hal::digital::InputPin) when blocking or an
 //! `embedded_hal_async::digital::Wait` when async, instead of polling the bus.
-//! Their FIFO `watermark` and `fifo_status()` work with or without the pin.
+//! The [`bmp390`] and [`bmp581`] module docs cover both.
 //!
 //! # Timing
 //!
@@ -53,18 +52,10 @@
 //! HAL implements it), and an `_async` call awaits it, so other tasks run.
 //! Most waits are fixed times computed from the oversampling; a poll of a
 //! status bit or of the INT pin checks once at the start, then after each
-//! 1 ms wait. Each sensor module's docs list the waits of every call. The
-//! longest are:
+//! 1 ms wait. The calls that take a `timeout_ms` wait up to it.
 //!
-//! - the constructors: 10 ms (BMP180), 2–12 ms (BMP280), 15 ms (BMP390),
-//!   22 ms (BMP581);
-//! - one-shot reads at the highest oversampling: 31 ms (BMP180), up to
-//!   76 ms (BMP280), 132 ms (BMP390), 110 ms (BMP581), the last two plus up
-//!   to 9 ms of data-ready checks;
-//! - `read_normal`, `read_normal_irq` and `read_fifo_irq`: up to their
-//!   `timeout_ms`.
-//!
-//! The [`SampleSettings`](generic::SampleSettings) docs give the
+//! Each sensor module's `# Timing` table lists the waits of every call, and
+//! the [`SampleSettings`](generic::SampleSettings) docs give the
 //! `get_measurement` time for each preset and chip.
 //!
 //! # Cargo features
@@ -74,8 +65,8 @@
 //!   the crate has the blocking API only and doesn't depend on
 //!   `embedded-hal-async`.
 //! - `defmt` (off by default): derives `defmt::Format` on [`Error`],
-//!   [`Measurement`] and the configuration types. `Error<E>` then needs the
-//!   bus error `E` to implement `defmt::Format` too.
+//!   [`Measurement`] and the configuration types (see [`Error`] for the
+//!   bound this puts on the bus error).
 //!
 //! # Minimum supported Rust version
 //!
@@ -130,9 +121,10 @@
 //! ```
 //!
 //! An async application should construct with `new_async` / `new_spi_async`
-//! too: `new()` spends 2–22 ms in `DelayNs`, which on an executor is a
-//! busy-wait that holds up every other task, and its bus access goes through
-//! the blocking `embedded-hal` traits, where a HAL's wait may have no timeout.
+//! too: `new()` spends the chip's start-up time in `DelayNs`, which on an
+//! executor is a busy-wait that holds up every other task, and its bus access
+//! goes through the blocking `embedded-hal` traits, where a HAL's wait may
+//! have no timeout.
 //!
 //! The `examples/` directory in the repository has complete programs, one per
 //! sensor, that run on the host against a simulated chip.
@@ -155,8 +147,8 @@ pub mod bus;
 pub mod generic;
 mod int_pin;
 
-/// The README's code examples, compiled as doctests so they keep up with the
-/// API. Some are async, so only with the `async` feature.
+/// Holds the README's code examples, compiled as doctests with the `async`
+/// feature only, since some are async.
 #[cfg(all(doctest, feature = "async"))]
 #[doc = include_str!("../README.md")]
 struct ReadmeDoctests;
@@ -187,12 +179,14 @@ pub struct Measurement {
 }
 
 impl Measurement {
-    /// Altitude in meters above standard sea level (ISA-1976 baseline).
+    /// Returns the altitude in meters above standard sea level (ISA-1976
+    /// baseline).
     pub fn altitude_m(&self) -> f32 {
         self.altitude_m_with_baseline(BASELINE_PA)
     }
 
-    /// Altitude in meters relative to a custom baseline pressure (Pa).
+    /// Returns the altitude in meters relative to a custom baseline pressure
+    /// (Pa).
     ///
     /// Uses the ISA-1976 tropospheric barometric formula,
     /// `h = (T0 / L) · (1 − (p / p0)^(R·L / (g0·M)))`, which holds up to 11 km.
@@ -200,13 +194,13 @@ impl Measurement {
         ISA_T0_OVER_LAPSE_M * (1.0 - libm::powf(self.pressure / baseline, ISA_BAROMETRIC_EXPONENT))
     }
 
-    /// Altitude in feet above standard sea level.
+    /// Returns the altitude in feet above standard sea level.
     pub fn altitude_ft(&self) -> f32 {
         self.altitude_m() * FEET_PER_METER
     }
 
-    /// The sea-level pressure (Pa) that puts this measurement at a known
-    /// altitude `altitude_m` (meters): the inverse of
+    /// Returns the sea-level pressure (Pa) that puts this measurement at a
+    /// known altitude `altitude_m` (meters): the inverse of
     /// [`altitude_m_with_baseline`](Self::altitude_m_with_baseline).
     ///
     /// Uses the same ISA-1976 formula, solved for the baseline:
@@ -327,7 +321,7 @@ mod tests {
         assert_ne!(Error::<u8>::Bus(1), Error::Bus(2));
     }
 
-    /// Pressure at a standard altitude, as a `Measurement`.
+    /// Builds a `Measurement` of `pressure` at 15 °C.
     fn at(pressure: f32) -> Measurement {
         Measurement {
             temperature: 15.0,

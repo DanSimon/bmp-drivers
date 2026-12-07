@@ -1,8 +1,6 @@
 """A leased board as the tests drive it: its spec, its probe, and the test
-firmware built for it. `Target.check` runs one area's cases with `probe-rs run`
-(one filter per run: probe-rs 0.32 runs nothing when given two) and fails
-naming the cases that failed, with their defmt output, and for a case that
-faulted, the fault decoded by the firmware and by `probe-rs attach`."""
+firmware built for it, and the parsing of what `probe-rs run` and `probe-rs
+attach` print. README.md describes what a failure shows."""
 
 import json
 import os
@@ -35,7 +33,7 @@ _prepared: set[tuple[str, Path]] = set()
 
 
 def probe_rs() -> str:
-    """The probe-rs binary: probectl's, else the one on `PATH`."""
+    """Return the probe-rs binary: probectl's, else the one on `PATH`."""
     return os.environ.get(PROBE_RS_ENV) or "probe-rs"
 
 
@@ -66,12 +64,10 @@ FAULT_LINES = 30
 
 
 def fault_report(output: str) -> str:
-    """The fault in `probe-rs attach` output after a run ended in one: the
-    firmware's `HardFault:` line (PC, LR, fault status registers, stack used)
-    and probe-rs's backtrace from the faulting frame on (the frames above it
-    are the handler's own panic). Without the firmware's line, the handler
-    never ran: the chip reset (or a fault in the handler locked it up, which
-    resets it too), and the output's tail shows where it started over."""
+    """Return the fault in `probe-rs attach` output after a run ended in one:
+    the firmware's `HardFault:` line and probe-rs's backtrace from the faulting
+    frame on (the frames above it are the handler's own panic), or, without
+    that line, the output's tail."""
     lines = ANSI.sub("", output).strip().splitlines()
     report = [line for line in lines if "HardFault: " in line]
     if not report:
@@ -97,7 +93,7 @@ class Case:
     result: str = ""
 
     def summary(self) -> str:
-        """The case's name and outcome, its last defmt lines (a failed
+        """Return the case's name and outcome, its last defmt lines (a failed
         `defmt::assert!` logs its message as the last), and the result's
         text."""
         log = [line for line in self.output if line.startswith("[")]
@@ -118,12 +114,12 @@ class Run:
     fault: str = ""
 
     def failed(self) -> list[Case]:
-        """The cases that didn't pass, including one the run ended inside."""
+        """Return the cases that didn't pass, including one the run ended inside."""
         return [c for c in self.cases if c.outcome not in ("ok", "ignored")]
 
 
 def parse(stdout: str) -> list[Case]:
-    """The cases in `probe-rs run --format json` output: a JSON event per line
+    """Parse the cases from `probe-rs run --format json` output: a JSON event per line
     (`{"type": "test", "event": "started" | "ok" | "failed" | "ignored",
     "name": …}`), with each case's defmt lines between its start and its
     result."""
@@ -158,7 +154,7 @@ def parse(stdout: str) -> list[Case]:
 class Target:
     """A board under test: the spec it was leased by, the probe-rs selector
     of its port, the test firmware built for that spec, and `leased`, the
-    board as the run's summary names it (`nrf52840-2 on swd4.3 (nice_nano_bmp)`)."""
+    board as the run's summary names it (`<board> on <port> (<spec>)`)."""
 
     def __init__(self, spec: Spec, selector: str, elf: Path, leased: str) -> None:
         self.spec = spec
@@ -172,7 +168,7 @@ class Target:
 
     @staticmethod
     def detect(chip: str, selector: str) -> bool:
-        """Whether a `chip` answers on the probe at `selector`: a word of RAM
+        """Check that `chip` answers on the probe at `selector`: a word of RAM
         reads back. Raises with probe-rs's reason when it doesn't."""
         cmd = [probe_rs(), "read", "--chip", chip, "--probe", selector, "b32", "0x20000000", "1"]
         result = _run(cmd, timeout=30)
@@ -187,10 +183,9 @@ class Target:
         )
 
     def prepare(self) -> None:
-        """Once per process and board: download the firmware, reset, and let
-        its first boot finish, so the runner's first case doesn't start
-        across the reset a first boot's UICR writes end in. A locked chip is
-        unlocked by a full erase."""
+        """Once per process and board: download the firmware, reset, and wait
+        out its first boot (`FIRST_BOOT_SECS`). A locked chip is unlocked by a
+        full erase."""
         key = (self.selector, self.elf)
         if key in _prepared:
             return
@@ -202,8 +197,8 @@ class Target:
         _prepared.add(key)
 
     def run(self, filter: str) -> Run:
-        """Flash the firmware and run the cases whose names contain
-        `filter`."""
+        """Flash the firmware and run the cases whose names contain `filter`
+        (one filter per run: probe-rs 0.32 runs nothing when given two)."""
         self.prepare()
         cmd = [*self._probe("run", "--format", "json"), str(self.elf), filter]
         result = _run(cmd, RUN_TIMEOUT_SECS)

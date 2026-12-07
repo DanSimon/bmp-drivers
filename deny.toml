@@ -12,7 +12,8 @@ unmaintained = "workspace"
 yanked = "deny"
 
 [licenses]
-# What the tree uses today. Copyleft licenses (GPL, LGPL, MPL, ...) are deliberately absent.
+# The licenses the dependency tree uses. Copyleft licenses (GPL, LGPL, MPL, ...) are
+# deliberately absent.
 allow = [
     "Apache-2.0",
     "MIT",

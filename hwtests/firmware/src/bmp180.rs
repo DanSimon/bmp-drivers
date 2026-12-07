@@ -15,8 +15,7 @@ use embassy_time::Delay;
 /// The setting the smoke cases read at: the datasheet's standard mode.
 const SMOKE_OSS: OversampleSetting = OversampleSetting::Standard;
 
-/// The constructor finds the chip at the spec's address (chip ID, soft reset,
-/// calibration read and checked).
+/// The constructor finds the chip at the spec's address.
 #[embedded_test::tests]
 mod detect {
     use super::*;
